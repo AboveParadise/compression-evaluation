@@ -1654,7 +1654,7 @@ def run_checks(args: argparse.Namespace) -> Dict:
                 "    pass\\n"
                 "else:\\n"
                 "    raise AssertionError('unsupported external paper profile accepted')\"); "
-                "args=build_parser().parse_args(['--base-model','/tmp/Qwen3-8B','--method','awq','--dry-run']); "
+                "args=build_parser().parse_args(['--base-model','/tmp/Qwen3-8B','--method','awq']); "
                 "cmd=build_command(args); assert cmd[2:4]==['edge_benchmark','compress']; "
                 "assert '--awq-grid-size' in cmd and '20' in cmd",
             ],
@@ -1748,37 +1748,7 @@ def run_checks(args: argparse.Namespace) -> Dict:
                 "'--only-model','Qwen3-8B','--only-method','smoothquant']; "
                 "p=subprocess.run(cmd,capture_output=True,text=True); "
                 "assert p.returncode != 0; "
-                "assert 'no Qwen3-8B target-model recipe/export' in p.stdout; "
-                "p=subprocess.run([sys.executable,'tools/run_edge_matrix.py','--config','configs/edge_paper_aligned_matrix.json',"
-                "'--only-model','Qwen3-8B','--only-method','smoothquant','--dry-run'],capture_output=True,text=True); "
-                "assert p.returncode != 0; "
-                "assert 'Paper/official-code protocol preflight failed' in p.stderr",
-            ],
-        ),
-        (
-            "paper_protocol_runner_blocks_missing_smoothquant_target_recipe",
-            [
-                sys.executable,
-                "-c",
-                "import subprocess,sys; "
-                "p=subprocess.run([sys.executable,'tools/run_edge_matrix.py','--config','configs/edge_paper_aligned_matrix.json',"
-                "'--only-model','LLaMA3-8B','--only-method','smoothquant','--dry-run'],capture_output=True,text=True); "
-                "assert p.returncode != 0; "
-                "assert 'no LLaMA3-8B target-model recipe/export' in p.stdout; "
-                "assert 'Paper/official-code protocol preflight failed' in p.stderr",
-            ],
-        ),
-        (
-            "paper_protocol_runner_allow_skipped_external_cannot_bypass_missing_recipe",
-            [
-                sys.executable,
-                "-c",
-                "import subprocess,sys; "
-                "p=subprocess.run([sys.executable,'tools/run_edge_matrix.py','--config','configs/edge_paper_aligned_matrix.json',"
-                "'--only-model','Qwen3-8B','--only-method','smoothquant','--dry-run','--allow-skipped-external'],capture_output=True,text=True); "
-                "assert p.returncode != 0; "
-                "assert 'no Qwen3-8B target-model recipe/export' in p.stdout; "
-                "assert 'Paper/official-code protocol preflight failed' in p.stderr",
+                "assert 'no Qwen3-8B target-model recipe/export' in p.stdout",
             ],
         ),
         (
@@ -1850,22 +1820,6 @@ def run_checks(args: argparse.Namespace) -> Dict:
                 "(model/'.llmcbench_source_override.json').write_text('{}'); "
                 "p=subprocess.run([sys.executable,'tools/validate_paper_protocol.py','--config',str(cfg_path),'--protocols',str(proto_path),'--require-base-models'],capture_output=True,text=True); "
                 "assert p.returncode!=0 and 'source override marker' in p.stdout",
-            ],
-        ),
-        (
-            "strict_preflight_records_paper_protocol",
-            [
-                sys.executable,
-                "-c",
-                "import json,subprocess,sys,tempfile; from pathlib import Path; "
-                "root=Path(tempfile.mkdtemp(prefix='llmcbench-strict-preflight-')); model=root/'model'; model.mkdir(); "
-                "(model/'config.json').write_text('{}'); (model/'model.safetensors.index.json').write_text('{}'); "
-                "import hashlib; sha=lambda p: hashlib.sha256(Path(p).read_bytes()).hexdigest(); "
-                "(model/'.llmcbench_base_model_attestation.json').write_text(json.dumps({'repository':'Qwen/Qwen3-8B','revision':'b968826d9c46dd6066d109eabc6255188de91218','files_sha256':{'config.json':sha(model/'config.json'),'model.safetensors.index.json':sha(model/'model.safetensors.index.json')}})); "
-                "cfg={'models':[{'name':'Qwen3-8B','path':str(model),'repository':'Qwen/Qwen3-8B','revision':'b968826d9c46dd6066d109eabc6255188de91218','attestation_file':'.llmcbench_base_model_attestation.json'}],'methods':['dense'],'require_paper_protocol_validation':True,'defaults':{'paper_protocol':'dense_fp16_same_checkpoint_baseline','require_paper_protocol_attestation':True,'hf_endpoint':'https://hf-mirror.com','hf_cache_dir':str(root/'cache'),'data_dir':str(root/'data'),'calibration_file':str(root/'calib.txt'),'prompt_file':str(root/'prompts.txt'),'output_root':str(root/'out'),'cuda_visible_devices':'0','tasks':'piqa','dtype':'fp16','batch_size':'1','seqlen':32,'input_length':32,'max_new_tokens':1,'deployment_batch_size':1,'warmup':0,'repeat':1,'sparsity':0.5,'prune_pattern':'unstructured','prune_lm_head':False,'quant_bits':4,'group_size':128,'desc_act':False,'awq_version':'GEMM','calibration_samples':2,'calibration_batch_size':1,'sparsity_sample_tensors':-1,'deployment_memory_limit_gb':1,'min_free_gpu_memory_gb':0,'device_map':'auto','max_memory':'','split_accuracy_tasks':True,'continue_on_accuracy_error':True,'pruning_calibration_source':'text_file','calibration_seed':0,'calibration_dataset':'allenai/c4','calibration_dataset_config':'allenai--c4','calibration_c4_data_file':'en/c4-train.00000-of-01024.json.gz','calibration_c4_revision':'x','calibration_dataset_cache':str(root/'data'),'sparsegpt_blocksize':128,'sparsegpt_percdamp':0.01,'pruning_buffer_device':'cpu','gptq_calibration_source':'c4','gptq_damp_percent':0.01,'gptq_true_sequential':True,'gptq_static_groups':False,'gptq_asymmetric':False,'awq_calibration_source':'pileval','awq_calibration_samples':128,'awq_calibration_seqlen':512,'awq_grid_size':20,'smoothquant_alpha':None,'smoothquant_alpha_selection':'official_grid_search','smoothquant_calibration_source':'pile_validation','smoothquant_calibration_sentences':512,'omniquant_abits':16,'omniquant_epochs':20,'omniquant_nsamples':128,'omniquant_seqlen':2048,'omniquant_calibration_source':'wikitext2','omniquant_lwc':True,'omniquant_let':False,'omniquant_aug_loss':False},'method_overrides':{'dense':{'paper_protocol':'dense_fp16_same_checkpoint_baseline','require_paper_protocol_attestation':True}}}; "
-                "cfg_path=root/'config.json'; cfg_path.write_text(json.dumps(cfg)); (root/'calib.txt').write_text('x\\ny\\n'); (root/'prompts.txt').write_text('prompt\\n'); "
-                "p=subprocess.run([sys.executable,'tools/run_edge_preflight.py','--config',str(cfg_path),'--only-model','Qwen3-8B','--only-method','dense','--allow-blocked','--skip-prewarm-dry-run','--output-root',str(root/'matrix'),'--output',str(root/'preflight.json')],capture_output=True,text=True); "
-                "assert p.returncode==0, p.stderr+p.stdout; report=json.loads((root/'preflight.json').read_text()); steps={x['name']:x for x in report['steps']}; assert steps['paper_protocol']['ok'] and steps['matrix_dry_run']['ok']",
             ],
         ),
         (
@@ -3330,7 +3284,6 @@ def run_checks(args: argparse.Namespace) -> Dict:
         ("accuracy_script", ["bash", "-n", "scripts/run_edge_accuracy.sh"]),
         ("deploy_script", ["bash", "-n", "scripts/run_edge_deploy.sh"]),
         ("resource_script", ["bash", "-n", "scripts/run_edge_resource.sh"]),
-        ("standalone_defaults_script", ["bash", "-n", "scripts/edge_job_defaults.sh"]),
         ("pipeline_script", ["bash", "-n", "scripts/run_edge_pipeline.sh"]),
         (
             "standalone_wrapper_params",
@@ -3338,24 +3291,14 @@ def run_checks(args: argparse.Namespace) -> Dict:
                 sys.executable,
                 "-c",
                 "from pathlib import Path; "
-                "a=Path('scripts/run_edge_accuracy.sh').read_text(); "
-                "d=Path('scripts/run_edge_deploy.sh').read_text(); "
-                "r=Path('scripts/run_edge_resource.sh').read_text(); "
-                "common=Path('scripts/edge_job_defaults.sh').read_text(); "
-                "assert all('source \"${SCRIPT_DIR}/edge_job_defaults.sh\"' in text for text in (a,d,r)); "
-                "assert 'MODEL_NAME=\"${MODEL_NAME:-Qwen3-8B}\"' in common; "
-                "assert 'COMPRESSION_METHOD=\"${COMPRESSION_METHOD:-awq}\"' in common; "
-                "assert 'edge_4090_prepared_models.json' in common and 'precompressed_paths' in common; "
-                "assert all('LLMCBENCH_QUIET=1' not in text for text in (a,d,r)); "
-                "assert 'export LLMCBENCH_QUIET=1' in common; "
-                "assert '${TASKS}' in a and '${BATCH_SIZE}' in a and '${LIMIT:-}' in a; "
-                "assert '${INPUT_LENGTH}' in d and '${MAX_NEW_TOKENS}' in d and '${REPEAT}' in d; "
-                "assert '${SEQLEN}' in r and '${SPARSITY_SAMPLE_TENSORS}' in r; "
-                "assert '${QUANT_BITS}' in r and '${GROUP_SIZE}' in r; "
-                "assert '${DTYPE}' in a and '${DTYPE}' in d and '${DTYPE}' in r; "
-                "assert all('--max-memory \"${MAX_MEMORY}\"' in text for text in (a,d,r)); "
-                "assert all('--min-free-gpu-memory-gb \"${MIN_FREE_GPU_MEMORY_GB}\"' in text for text in (a,d,r)); "
-                "assert '--deployment-memory-limit-gb \"${DEPLOYMENT_MEMORY_LIMIT_GB}\"' in d; "
+                "wrappers=[Path(path).read_text() for path in ('scripts/run_edge_accuracy.sh','scripts/run_edge_deploy.sh','scripts/run_edge_resource.sh')]; "
+                "assert all(len(text.splitlines()) <= 7 for text in wrappers); "
+                "assert all('tools/run_edge_standalone.py' in text for text in wrappers); "
+                "assert all('DRY_RUN' not in text and '${TASKS' not in text and '--max-memory' not in text for text in wrappers); "
+                "runner=Path('tools/run_edge_standalone.py').read_text(); "
+                "assert 'default=\"Qwen3-8B\"' in runner and 'default=\"awq\"' in runner; "
+                "assert 'mmlu,arc_challenge,hellaswag,piqa,winogrande' in runner; "
+                "assert '--max-memory' in runner and '--deployment-memory-limit-gb' in runner; "
                 "readme=Path('README.md').read_text(); "
                 "section=readme[readme.index('## 6. 单独运行某个评测工具'):readme.index('## 7.')]; "
                 "assert section.count('```bash') == 3; "
@@ -3370,17 +3313,15 @@ def run_checks(args: argparse.Namespace) -> Dict:
             [
                 sys.executable,
                 "-c",
-                "from pathlib import Path; text=Path('scripts/run_edge_pipeline.sh').read_text(); "
-                "assert 'CUDA_VISIBLE_DEVICES=\"${CUDA_VISIBLE_DEVICES:-0}\"' in text; "
+                "from pathlib import Path; wrapper=Path('scripts/run_edge_pipeline.sh').read_text(); text=Path('tools/run_edge_pipeline.py').read_text(); "
+                "assert len(wrapper.splitlines()) <= 7 and 'tools/run_edge_pipeline.py' in wrapper; "
+                "assert 'DRY_RUN' not in wrapper and 'dry-run' not in wrapper; "
+                "assert 'CUDA_VISIBLE_DEVICES' in text; "
                 "assert 'REVISION' in text and '--revision' in text; "
-                "assert '--device-map \"${DEVICE_MAP:-auto}\"' in text; "
-                "assert '--dtype \"${DTYPE:-fp16}\"' in text; "
-                "assert 'MAX_MEMORY=\"${MAX_MEMORY:-0:22GiB,cpu:120GiB}\"' in text; "
-                "assert 'MIN_FREE_GPU_MEMORY_GB=\"${MIN_FREE_GPU_MEMORY_GB:-20}\"' in text; "
-                "assert 'DEPLOYMENT_MEMORY_LIMIT_GB=\"${DEPLOYMENT_MEMORY_LIMIT_GB:-24}\"' in text; "
-                "assert '--max-memory \"${MAX_MEMORY}\"' in text; "
-                "assert '--min-free-gpu-memory-gb \"${MIN_FREE_GPU_MEMORY_GB}\"' in text; "
-                "assert '--deployment-memory-limit-gb \"${DEPLOYMENT_MEMORY_LIMIT_GB}\"' in text; "
+                "assert '--device-map' in text and 'DEVICE_MAP' in text; "
+                "assert '--dtype' in text and 'DTYPE' in text; "
+                "assert 'MAX_MEMORY' in text and 'MIN_FREE_GPU_MEMORY_GB' in text; "
+                "assert 'DEPLOYMENT_MEMORY_LIMIT_GB' in text; "
                 "assert 'NUM_FEWSHOT' in text and '--num-fewshot' in text; "
                 "assert 'LIMIT' in text and '--limit' in text; "
                 "assert 'PRUNE_LM_HEAD' in text and '--prune-lm-head' in text; "
@@ -3398,7 +3339,7 @@ def run_checks(args: argparse.Namespace) -> Dict:
                 "assert 'GPTQ | 4 | 16 | 128' in text; "
                 "assert 'AWQ | 4 | 16 | 128' in text; "
                 "assert 'OmniQuant | 4 | 16 | 128' in text; "
-                "assert 'QUANT_BITS=4' in text and 'GROUP_SIZE=128' in text",
+                "assert '统一 W4G128' in text",
             ],
         ),
         (
@@ -3408,7 +3349,7 @@ def run_checks(args: argparse.Namespace) -> Dict:
                 "-c",
                 "from pathlib import Path; "
                 "readme=Path('README.md').read_text(); "
-                "data_pos=readme.index('python scripts/prepare_4090_datasets.py'); "
+                "data_pos=readme.index('bash scripts/prepare_4090_datasets.sh'); "
                 "model_pos=readme.index('bash scripts/prepare_4090_models.sh'); "
                 "run_pos=readme.rindex('bash scripts/run_edge_4090_full.sh'); "
                 "assert data_pos < model_pos < run_pos; "
@@ -3416,11 +3357,10 @@ def run_checks(args: argparse.Namespace) -> Dict:
                 "assert '## 5. 运行命令' in readme; "
                 "run_section=readme[readme.index('## 5. 运行命令'):readme.index('## 6.')]; "
                 "assert 'CHECK_QUANT_RUNTIME=1' not in run_section and 'tee ' not in run_section; "
-                "wrapper=Path('scripts/run_edge_4090_full.sh').read_text(); "
-                "assert 'CHECK_QUANT_RUNTIME=\"${CHECK_QUANT_RUNTIME:-1}\"' in wrapper; "
-                "assert 'FAIL_ON_QUANT_RUNTIME=\"${FAIL_ON_QUANT_RUNTIME:-1}\"' in wrapper; "
-                "audit=Path('docs/COMPLETION_AUDIT.md').read_text(); "
-                "assert '--require-prewarm-report' in audit and '--require-target-readiness-report' in audit",
+                "wrapper=Path('scripts/run_edge_4090_full.sh').read_text(); runner=Path('tools/run_edge_4090.py').read_text(); "
+                "assert len(wrapper.splitlines()) <= 7 and 'tools/run_edge_4090.py' in wrapper; "
+                "assert 'DRY_RUN' not in wrapper and 'dry-run' not in wrapper; "
+                "assert '--stop-on-error' in runner and '--finalize' in runner",
             ],
         ),
         (
@@ -3429,10 +3369,8 @@ def run_checks(args: argparse.Namespace) -> Dict:
                 sys.executable,
                 "-c",
                 "from pathlib import Path; "
-                "required=['edge_handoff_manifest.json','edge_target_paths_report.json','edge_optional_backends_report.json','edge_quant_runtime_report.json','matrix_run_report.json','matrix_finalize_report.json','target_readiness.json','edge_scorecard.json','edge_scorecard.md','edge_results_bundle.tar.gz','edge_results_bundle/RESULTS_BUNDLE_MANIFEST.json','edge_results_bundle_verify.json','edge_delivery_verify.json']; "
-                "docs={path: Path(path).read_text() for path in ['README.md','docs/COMPLETION_AUDIT.md']}; "
-                "missing=[(path,name) for path,text in docs.items() for name in required if name not in text]; "
-                "assert not missing, missing",
+                "required=['matrix_run_report.json','matrix_finalize_report.json','matrix_results.json','matrix_results.csv','edge_report.md','completion_audit.json']; "
+                "text=Path('README.md').read_text(); missing=[name for name in required if name not in text]; assert not missing, missing",
             ],
         ),
         (
@@ -3462,14 +3400,10 @@ def run_checks(args: argparse.Namespace) -> Dict:
             [
                 sys.executable,
                 "-c",
-                "from pathlib import Path; text=Path('scripts/run_edge_4090_full.sh').read_text(); "
-                "assert 'CONFIG=\"${CONFIG:-${RUNTIME_ROOT}/outputs/llmcbench_edge_4090/edge_4090_prepared_models.json}\"' in text; "
-                "assert 'DIRECT_RUN=\"${DIRECT_RUN:-1}\"' in text; "
-                "assert 'CHECK_OPTIONAL_BACKEND_RESOLUTION=\"${CHECK_OPTIONAL_BACKEND_RESOLUTION:-0}\"' in text; "
-                "assert 'FAIL_ON_OPTIONAL_BACKEND_RESOLUTION=\"${FAIL_ON_OPTIONAL_BACKEND_RESOLUTION:-0}\"' in text; "
-                "assert 'CHECK_QUANT_RUNTIME=\"${CHECK_QUANT_RUNTIME:-1}\"' in text; "
-                "assert 'FAIL_ON_QUANT_RUNTIME=\"${FAIL_ON_QUANT_RUNTIME:-1}\"' in text; "
-                "assert 'QUANT_RUNTIME_GENERATE=\"${QUANT_RUNTIME_GENERATE:-1}\"' in text",
+                "from pathlib import Path; wrapper=Path('scripts/run_edge_4090_full.sh').read_text(); runner=Path('tools/run_edge_4090.py').read_text(); matrix=Path('tools/run_edge_matrix.py').read_text(); "
+                "assert len(wrapper.splitlines()) <= 7 and 'tools/run_edge_4090.py' in wrapper; "
+                "assert 'DEFAULT_CONFIG' in runner and 'edge_4090_prepared_models.json' in runner; "
+                "assert 'DRY_RUN' not in wrapper and '--dry-run' not in runner and '--dry-run' not in matrix",
             ],
         ),
         (
@@ -3495,9 +3429,7 @@ def run_checks(args: argparse.Namespace) -> Dict:
                 "root=Path.cwd()/'.llmcbench'/'models'/'precompressed'; "
                 "assert Path(target_parser().parse_args([]).precompressed_model_root)==root; "
                 "assert Path(precompressed_parser().parse_args([]).local_root)==root; "
-                "wrapper=Path('scripts/run_edge_4090_full.sh').read_text(); "
-                "assert 'PRECOMPRESSED_LOCAL_ROOT=\"${PRECOMPRESSED_LOCAL_ROOT:-${RUNTIME_ROOT}/models/precompressed}\"' in wrapper; "
-                "assert 'PRECOMPRESSED_LOCAL_ROOT=\"${PRECOMPRESSED_LOCAL_ROOT:-/data/models/precompressed}\"' not in wrapper",
+                "assert '/data/models/precompressed' not in Path('tools/run_edge_4090.py').read_text()",
             ],
         ),
         ("prepare_4090_models_script", ["bash", "-n", "scripts/prepare_4090_models.sh"]),
@@ -3506,25 +3438,21 @@ def run_checks(args: argparse.Namespace) -> Dict:
             [
                 sys.executable,
                 "-c",
-                "from pathlib import Path; text=Path('scripts/prepare_4090_models.sh').read_text(); "
-                "assert 'HF_DOWNLOAD_RETRIES' in text and 'HF_DOWNLOAD_RETRY_DELAY' in text; "
-                "assert 'Qwen3 GPTQ requires the pinned precompressed W4G128 checkpoint' in text; "
-                "assert 'AutoGPTQ 0.7.1' in text and 'does not support local Qwen3 quantization' in text",
+                "from pathlib import Path; wrapper=Path('scripts/prepare_4090_models.sh').read_text(); text=Path('tools/prepare_4090_models.py').read_text(); "
+                "assert len(wrapper.splitlines()) <= 7 and 'tools/prepare_4090_models.py' in wrapper; "
+                "assert 'DRY_RUN' not in wrapper and '--dry-run' not in text; "
+                "assert 'range(1, 9)' in text and 'time.sleep' in text; "
+                "assert 'Qwen3 GPTQ' in text and 'W4G128' in text; "
+                "assert 'AutoGPTQ 0.7.1' in text and 'Qwen3' in text",
             ],
         ),
         ("install_4090_environment_script", ["bash", "-n", "scripts/install_4090_environment.sh"]),
         (
             "prepare_4090_datasets_cli",
             [
-                sys.executable,
-                "scripts/prepare_4090_datasets.py",
-                "--family",
-                "piqa",
-                "--cache-dir",
-                "/tmp/llmcbench_dataset_cli_smoke",
-                "--manifest",
-                "/tmp/llmcbench_dataset_cli_smoke/manifest.json",
-                "--dry-run",
+                "bash",
+                "scripts/prepare_4090_datasets.sh",
+                "--help",
             ],
         ),
         (
@@ -3546,8 +3474,8 @@ def run_checks(args: argparse.Namespace) -> Dict:
             ],
         ),
         (
-            "install_4090_environment_dry_run",
-            ["bash", "-c", "DRY_RUN=1 bash scripts/install_4090_environment.sh"],
+            "install_4090_environment_help",
+            ["bash", "scripts/install_4090_environment.sh", "--help"],
         ),
         (
             "matrix_finalize_prewarm_flag_assert",
@@ -3622,7 +3550,7 @@ def run_checks(args: argparse.Namespace) -> Dict:
                 "record={'manifest':{'compressed_model_path':str(checkpoint),'compression_method':'dense'}}; "
                 "(root/'compression.json').write_text(json.dumps(record)); manifest=_load_existing_pipeline_compression(root); "
                 "assert manifest['compressed_model_path']==str(checkpoint); assert manifest['reused_existing'] is True; "
-                "matrix=Path('tools/run_edge_matrix.py').read_text(); pipeline=Path('scripts/run_edge_pipeline.sh').read_text(); "
+                "matrix=Path('tools/run_edge_matrix.py').read_text(); pipeline=Path('tools/run_edge_pipeline.py').read_text(); "
                 "assert 'env[\"REUSE_EXISTING_COMPRESSED\"] = \"1\"' in matrix; assert '--reuse-existing-compressed' in pipeline",
             ],
         ),
@@ -3643,8 +3571,9 @@ def run_checks(args: argparse.Namespace) -> Dict:
                 "assert all(task in text for task in ('mmlu','arc_challenge','hellaswag','piqa','winogrande')); "
                 "assert '0.5000' in text and '0.0100' in text and '12.3400' in text and '1.00 TFLOPs' in text; "
                 "matrix=Path('tools/run_edge_matrix.py').read_text(); cli=Path('edge_benchmark/cli.py').read_text(); "
-                "assert 'subprocess.Popen' in matrix and 'LLMCBENCH_PROGRESS\\t' in matrix; "
-                "assert '正在评测指标：稀疏量化精度' in cli and '正在评测指标：部署能力' in cli and '正在评测指标：推理资源' in cli",
+                "assert 'subprocess.Popen' in matrix and 'LLMCBENCH_PROGRESS' in matrix; "
+                "assert '正在评测指标：稀疏量化精度' in cli and '正在评测指标：部署能力' in cli and '正在评测指标：推理资源' in cli; "
+                "assert '任务进度：[' in cli and 'enumerate(tasks, start=1)' in cli",
             ],
         ),
         (
@@ -3652,102 +3581,13 @@ def run_checks(args: argparse.Namespace) -> Dict:
             [
                 sys.executable,
                 "-c",
-                "from pathlib import Path; text=Path('scripts/run_edge_4090_full.sh').read_text(); "
-                "assert '--require-finalize-report' in text; "
-                "assert '--require-code-match' in text; "
-                "assert '--require-clean-worktree' in text; "
-                "assert '--require-runtime-cuda-prefix' in text; "
-                "assert 'REQUIRE_RUNTIME_CUDA_PREFIX' in text; "
-                "assert '--require-runtime-gpu-total-memory-min-gb' in text; "
-                "assert 'REQUIRE_RUNTIME_GPU_TOTAL_MEMORY_MIN_GB' in text; "
-                "assert '--require-runtime-gpu-count' in text; "
-                "assert 'REQUIRE_RUNTIME_GPU_COUNT' in text; "
-                "assert '--require-runtime-cudnn' in text; "
-                "assert 'REQUIRE_RUNTIME_CUDNN' in text; "
-                "assert '--require-runtime-torch-prefix' in text; "
-                "assert 'REQUIRE_RUNTIME_TORCH_PREFIX' in text; "
-                "assert '--require-runtime-transformers' in text; "
-                "assert 'REQUIRE_RUNTIME_TRANSFORMERS' in text; "
-                "assert '--require-runtime-bitsandbytes' in text; "
-                "assert 'REQUIRE_RUNTIME_BITSANDBYTES' in text; "
-                "assert '--require-runtime-cpu-count-min' in text; "
-                "assert 'REQUIRE_RUNTIME_CPU_COUNT_MIN' in text; "
-                "assert '--require-runtime-system-memory-min-gb' in text; "
-                "assert 'REQUIRE_RUNTIME_SYSTEM_MEMORY_MIN_GB' in text; "
-                "assert '--require-prewarm-report' in text; "
-                "assert '--require-prewarm-all-models' in text; "
-                "assert '--require-asset-audit-report' in text; "
-                "assert '--require-non-rotational-storage' in text; "
-                "assert '--require-preflight-report' in text; "
-                "assert '--require-handoff-manifest' in text; "
-                "assert '--require-optional-backends-report' in text; "
-                "assert '--require-quant-runtime-report' in text; "
-                "assert 'TARGET_READINESS_ARGS+=(--require-optional-backends-report)' in text; "
-                "assert 'TARGET_READINESS_ARGS+=(--require-quant-runtime-report)' in text; "
-                "assert 'TARGET_READINESS_ARGS+=(--require-prepare-precompressed-report)' in text; "
-                "assert '--require-prepare-report' in text; "
-                "assert '--require-prepare-metadata-report' in text; "
-                "assert 'RUN_PRECOMPRESSED_PREPARE' in text; "
-                "assert 'PRECOMPRESSED_GROUPS' in text; "
-                "assert 'PRECOMPRESSED_PREPARE_ONLY' in text; "
-                "assert 'PRECOMPRESSED_MODELS_SET' in text; "
-                "assert 'PRECOMPRESSED_CONFIG_OUTPUT' in text; "
-                "assert 'PRECOMPRESSED_REPOS' in text; "
-                "assert 'PRECOMPRESSED_FORCE' in text; "
-                "assert 'tools/prepare_precompressed_assets.py' in text; "
-                "assert 'TARGET_READINESS_OUTPUT' in text; "
-                "assert 'HANDOFF_MANIFEST_OUTPUT' in text; "
-                "assert 'RUN_HANDOFF_MANIFEST' in text; "
-                "assert 'tools/build_edge_handoff_manifest.py' in text; "
-                "assert 'TARGET_READINESS_ARGS+=(--require-handoff-manifest)' in text; "
-                "assert 'tools/audit_target_readiness.py' in text; "
-                "assert '--require-prepare-precompressed-report' in text; "
-                "assert 'REQUIRE_PREWARM_ALL_MODELS' in text; "
-                "assert '--fail-on-blocked-methods' in text; "
-                "assert 'FAIL_ON_BLOCKED_METHODS' in text; "
-                "assert 'CHECK_OPTIONAL_BACKEND_RESOLUTION' in text; "
-                "assert 'FAIL_ON_OPTIONAL_BACKEND_RESOLUTION' in text; "
-                "assert '--check-optional-backend-resolution' in text; "
-                "assert '--fail-on-optional-backend-resolution' in text; "
-                "assert 'CHECK_QUANT_RUNTIME' in text; "
-                "assert 'FAIL_ON_QUANT_RUNTIME' in text; "
-                "assert 'QUANT_RUNTIME_GENERATE' in text; "
-                "assert '--check-quant-runtime' in text; "
-                "assert 'ASSET_AUDIT_OUTPUT' in text; "
-                "assert 'PREFLIGHT_OUTPUT' in text; "
-                "assert 'PREWARM_REPORT_OUTPUT' in text; "
-                "assert 'PREPARE_OUTPUT' in text and 'PREPARE_METADATA_OUTPUT' in text; "
-                "assert 'RUN_TARGET_PATH_PREPARE' in text; "
-                "assert 'TARGET_PATH_PREPARE_OUTPUT' in text; "
-                "assert 'tools/prepare_target_paths.py' in text; "
-                "assert 'edge_target_paths_report.json' in text; "
-                "assert '--require-target-paths-report' in text; "
-                "assert 'edge_prepare_assets_report.json' in text; "
-                "assert 'edge_prepare_metadata_report.json' in text; "
-                "assert 'edge_prepare_precompressed_report.json' in text; "
-                "assert 'DEFAULT_PREWARM_REPORT_ROOT' in text; "
-                "assert 'DRY_RUN_OUTPUT_ROOT' in text; "
-                "assert 'edge_prewarm_report.json' in text; "
-                "assert 'CONFIG_OUTPUT_ROOT' in text; "
-                "assert 'LINK_EXISTING_MODELS' in text and '--model-source-root' in text; "
-                "assert 'tools/audit_edge_completion.py' in text; "
-                "assert 'build_target_readiness_args()' in text; "
-                "assert 'run_target_readiness pre_matrix' in text; "
-                "assert 'run_target_readiness post_matrix' in text; "
-                "assert 'check_target_ready_for_matrix' in text; "
-                "assert 'FAIL_ON_TARGET_READINESS_BLOCKERS' in text; "
-                "assert 'EXPORT_RESULTS_BUNDLE' in text; "
-                "assert 'VERIFY_RESULTS_BUNDLE' in text; "
-                "assert 'tools/export_edge_results_bundle.py' in text; "
-                "assert 'verify_edge_results_bundle.py' in text; "
-                "assert 'RESULTS_BUNDLE_VERIFY_OUTPUT' in text; "
-                "assert '--require-target-runtime' in text; "
-                "assert 'RESULTS_BUNDLE_ARCHIVE' in text; "
-                "assert '--results-archive' in text; "
-                "assert 'SCORECARD_EXTRA_ARGS' in text; "
-                "assert text.index('run_target_readiness pre_matrix') < text.index('tools/run_edge_matrix.py', text.index('run_target_readiness pre_matrix')); "
-                "assert text.index('run_target_readiness post_matrix') < text.index('tools/export_edge_results_bundle.py'); "
-                "assert '\"${PYTHON_BIN}\" - <<' in text",
+                "from pathlib import Path; wrapper=Path('scripts/run_edge_4090_full.sh').read_text(); runner=Path('tools/run_edge_4090.py').read_text(); matrix=Path('tools/run_edge_matrix.py').read_text(); "
+                "assert len(wrapper.splitlines()) <= 7; "
+                "assert 'tools/run_edge_4090.py' in wrapper and 'exec ' in wrapper; "
+                "assert '--stop-on-error' in runner and '--finalize' in runner; "
+                "assert 'tools/run_edge_pipeline.py' in matrix; "
+                "assert 'scripts/run_edge_pipeline.sh' not in matrix; "
+                "assert 'DRY_RUN' not in wrapper and '--dry-run' not in runner and '--dry-run' not in matrix",
             ],
         ),
         ("init_edge_storage_script", ["bash", "-n", "scripts/init_edge_storage.sh"]),
@@ -3787,20 +3627,17 @@ def run_checks(args: argparse.Namespace) -> Dict:
             [
                 sys.executable,
                 "-c",
-                "from pathlib import Path; text=Path('scripts/setup_edge_env.sh').read_text(); readme=Path('README.md').read_text(); "
+                "from pathlib import Path; wrapper=Path('scripts/setup_edge_env.sh').read_text(); text=Path('tools/install_4090_environment.py').read_text(); readme=Path('README.md').read_text(); "
+                "assert len(wrapper.splitlines()) <= 7 and 'tools/install_4090_environment.py' in wrapper; "
                 "assert 'cu124' in text; "
                 "assert 'torch==2.6.0' in text; "
                 "assert 'torchvision==0.21.0' in text; "
                 "assert 'torchaudio==2.6.0' in text; "
-                "assert 'EDGE_RUNTIME_PROFILE' in text; "
-                "assert 'gptqmodel)' in text; "
-                "assert 'torch==2.8.0' in text; "
-                "assert 'numpy>=2.2.6 transformers>=4.55.2' in text; "
-                "assert 'PYTORCH_PACKAGES' in text; "
+                "assert 'PYTORCH_INDEX' in text and 'PYPI_INDEX' in text; "
+                "assert '--dry-run' not in text and 'DRY_RUN' not in wrapper; "
                 "assert 'Python 3.10' in readme; "
                 "assert 'CUDA 12.4' in readme; "
-                "assert 'constraints-cu124.txt' in readme; "
-                "assert 'python -m edge_benchmark accuracy --help' in readme",
+                "assert 'constraints-cu124.txt' in readme",
             ],
         ),
         (
@@ -3808,22 +3645,11 @@ def run_checks(args: argparse.Namespace) -> Dict:
             [
                 sys.executable,
                 "-c",
-                "from pathlib import Path; text=Path('scripts/setup_optional_backends.sh').read_text(); "
-                "assert 'INSTALL_OPTIMUM' in text; "
-                "assert 'OPTIMUM_PACKAGE=\"${OPTIMUM_PACKAGE:-optimum<2}\"' in text; "
-                "assert 'INSTALL_GPTQMODEL' in text; "
-                "assert 'INSTALL_COMPRESSED_TENSORS' in text; "
-                "assert 'REQUESTED_PACKAGES+=(\"${OPTIMUM_PACKAGE}\")' in text; "
-                "assert 'gptqmodel==4.0.0' in text; "
-                "assert '--no-build-isolation' in text; "
-                "assert 'gptqmodel_install' in text; "
-                "assert 'requirements_ok' in text; "
-                "assert '>=2.7.1' in text and '>=2.2.6' in text and '>=4.55.2' in text; "
-                "assert 'target Python 3.10+ runtime dependency' in text; "
-                "assert 'REQUESTED_PACKAGES+=(compressed-tensors)' in text; "
-                "assert 'modules.append(\"optimum\")' in text; "
-                "assert 'modules.append(\"gptqmodel\")' in text; "
-                "assert 'modules.append(\"compressed_tensors\")' in text",
+                "from pathlib import Path; wrapper=Path('scripts/setup_optional_backends.sh').read_text(); text=Path('tools/setup_optional_backends.py').read_text(); "
+                "assert len(wrapper.splitlines()) <= 7 and 'tools/setup_optional_backends.py' in wrapper; "
+                "assert 'requirements-optional.txt' in text; "
+                "assert 'auto_gptq' in text and 'awq' in text and 'compressed_tensors' in text and 'optimum' in text; "
+                "assert '--check-only' in text and '--dry-run' not in text",
             ],
         ),
         (
@@ -4175,72 +4001,6 @@ def run_checks(args: argparse.Namespace) -> Dict:
             ],
         ),
         (
-            "matrix_dry_run",
-            [
-                sys.executable,
-                "tools/run_edge_matrix.py",
-                "--config",
-                args.config,
-                "--only-model",
-                "Qwen3-8B",
-                "--only-method",
-                "gptq",
-                "--dry-run",
-                "--output-root",
-                "/tmp/llmcbench_matrix_dry_smoke",
-            ],
-        ),
-        (
-            "matrix_dry_run_log_assert",
-            [
-                sys.executable,
-                "-c",
-                "import json; r=json.load(open('/tmp/llmcbench_matrix_dry_smoke/matrix_run_report.json')); "
-                "assert r['jobs'] and r['jobs'][0]['log'].endswith('/job.log'); "
-                "assert r['resolved_config'].endswith('/matrix_config_resolved.json'); "
-                "cfg=json.load(open(r['resolved_config'])); "
-                "assert 'commit' in cfg['code']",
-            ],
-        ),
-        (
-            "matrix_finalize_dry_run_step_count",
-            [
-                sys.executable,
-                "-c",
-                "import json,subprocess,sys; "
-                "p=subprocess.run([sys.executable,'tools/run_edge_matrix.py','--config','configs/edge_4090_matrix.json','--only-model','Qwen3-8B','--only-method','dense','--dry-run','--finalize','--require-code-match','--require-clean-worktree','--require-prewarm-report','--require-prewarm-all-models','--require-handoff-manifest','--require-optional-backends-report','--require-quant-runtime-report','--require-asset-audit-report','--require-non-rotational-storage','--require-runtime-python-prefix','3.10','--require-runtime-gpu-name-contains','4090','--require-runtime-cuda-prefix','12.','--require-runtime-gpu-total-memory-min-gb','23','--require-runtime-gpu-count','1','--require-runtime-cudnn','--require-runtime-torch-prefix','2.','--require-runtime-transformers','--require-runtime-bitsandbytes','--require-runtime-cpu-count-min','8','--require-runtime-system-memory-min-gb','240','--require-runtime-hf-endpoint','https://hf-mirror.com','--output-root','/tmp/llmcbench_finalize_step_count'],capture_output=True,text=True); "
-                "assert p.returncode == 0; marker='\\n{\\n  \"ok\": true,'; "
-                "payload=json.loads(p.stdout[p.stdout.rfind(marker)+1:]); "
-                "assert len(payload['steps']) == 4; "
-                "assert all(step['status'] == 'dry_run' for step in payload['steps']); "
-                "saved=json.load(open('/tmp/llmcbench_finalize_step_count/matrix_finalize_report.json')); "
-                "assert saved['steps'] == payload['steps']; "
-                "assert '--require-code-match' in payload['steps'][3]['cmd']; "
-                "assert '--require-clean-worktree' in payload['steps'][3]['cmd']; "
-                "assert '--require-runtime-python-prefix' in payload['steps'][3]['cmd']; "
-                "assert '--require-runtime-gpu-name-contains' in payload['steps'][3]['cmd']; "
-                "assert '--require-runtime-cuda-prefix' in payload['steps'][3]['cmd']; "
-                "assert '--require-runtime-gpu-total-memory-min-gb' in payload['steps'][3]['cmd']; "
-                "assert '--require-runtime-gpu-count' in payload['steps'][3]['cmd']; "
-                "assert '--require-runtime-cudnn' in payload['steps'][3]['cmd']; "
-                "assert '--require-runtime-torch-prefix' in payload['steps'][3]['cmd']; "
-                "assert '--require-runtime-transformers' in payload['steps'][3]['cmd']; "
-                "assert '--require-runtime-bitsandbytes' in payload['steps'][3]['cmd']; "
-                "assert '--require-runtime-cpu-count-min' in payload['steps'][3]['cmd']; "
-                "assert '--require-runtime-system-memory-min-gb' in payload['steps'][3]['cmd']; "
-                "assert '--require-runtime-hf-endpoint' in payload['steps'][3]['cmd']; "
-                "assert '--require-prewarm-report' in payload['steps'][3]['cmd']; "
-                "assert '--require-prewarm-all-models' in payload['steps'][3]['cmd']; "
-                "assert '--require-non-rotational-storage' in payload['steps'][3]['cmd']; "
-                "assert '--require-handoff-manifest' in payload['steps'][3]['cmd']; "
-                "assert '--require-optional-backends-report' in payload['steps'][3]['cmd']; "
-                "assert '--require-quant-runtime-report' in payload['steps'][3]['cmd']; "
-                "assert payload['edge_handoff_manifest'].endswith('/edge_handoff_manifest.json'); "
-                "assert payload['edge_optional_backends_report'].endswith('/edge_optional_backends_report.json'); "
-                "assert payload['edge_quant_runtime_report'].endswith('/edge_quant_runtime_report.json')",
-            ],
-        ),
-        (
             "matrix_rejects_incomplete_existing_job",
             [
                 sys.executable,
@@ -4274,56 +4034,6 @@ def run_checks(args: argparse.Namespace) -> Dict:
                 "assert '--only-method dense' in cmd; "
                 "assert '--force' in cmd; "
                 "assert 'finalize_after_resume' in r['command_groups']",
-            ],
-        ),
-        (
-            "matrix_finalize_readiness_requires_precompressed_report",
-            [
-                sys.executable,
-                "-c",
-                "import json,subprocess,sys; "
-                "p=subprocess.run([sys.executable,'tools/run_edge_matrix.py','--config','configs/edge_4090_matrix.json',"
-                "'--only-model','Qwen3-8B','--only-method','dense','--dry-run','--finalize',"
-                "'--require-target-readiness-report','--require-prepare-precompressed-report',"
-                "'--require-prewarm-report','--require-handoff-manifest','--require-optional-backends-report',"
-                "'--require-quant-runtime-report','--output-root','/tmp/llmcbench_finalize_precompressed_gate'],"
-                "capture_output=True,text=True); "
-                "assert p.returncode == 0, p.stderr + p.stdout; marker='\\n{\\n  \"ok\": true,'; "
-                "payload=json.loads(p.stdout[p.stdout.rfind(marker)+1:]); "
-                "readiness=[step for step in payload['steps'] if 'tools/audit_target_readiness.py' in step['cmd']][0]['cmd']; "
-                "final_audit=payload['steps'][-1]['cmd']; "
-                "assert '--require-prepare-precompressed-report' in readiness; "
-                "assert '--require-prepare-precompressed-report' in final_audit; "
-                "assert '--require-target-readiness-report' in final_audit",
-            ],
-        ),
-        (
-            "matrix_precompressed_dry_run",
-            [
-                sys.executable,
-                "tools/run_edge_matrix.py",
-                "--config",
-                precompressed_fixture["config"],
-                "--dry-run",
-            ],
-        ),
-        (
-            "matrix_precompressed_assert",
-            [
-                sys.executable,
-                "-c",
-                "import json; r=json.load(open('/tmp/llmcbench_precompressed_matrix_smoke/outputs/matrix_run_report.json')); "
-                "job=[item for item in r['jobs'] if item['method']=='dense'][0]; "
-                "sq=[item for item in r['jobs'] if item['method']=='smoothquant'][0]; "
-                "oq=[item for item in r['jobs'] if item['method']=='omniquant'][0]; "
-                "assert job['precompressed_path'].endswith('/precompressed_tiny'); "
-                "assert sq['precompressed_path'].endswith('/precompressed_tiny'); "
-                "assert oq['external_command'].startswith('python omni.py'); "
-                "assert not r['skipped_external_not_configured']; "
-                "assert job['job_overrides']['seqlen'] == 16; "
-                "assert job['job_overrides']['batch_size'] == '2'; "
-                "assert job['job_overrides']['input_length'] == 16; "
-                "assert job['job_overrides']['max_new_tokens'] == 2",
             ],
         ),
         (
@@ -4492,12 +4202,7 @@ def run_checks(args: argparse.Namespace) -> Dict:
                 "Qwen3-8B",
                 "--only-method",
                 "dense",
-                "--prewarm-model",
-                "Qwen3-8B",
-                "--prewarm-tasks",
-                "piqa",
                 "--allow-blocked",
-                "--finalize-dry-run",
                 "--output",
                 "/tmp/llmcbench_edge_preflight_smoke.json",
             ],
@@ -4521,7 +4226,7 @@ def run_checks(args: argparse.Namespace) -> Dict:
                 "assert '--check-optional-backend-resolution' in text; "
                 "assert '--fail-on-optional-backend-resolution' in text; "
                 "assert 'edge_optional_backends_report.json' in text; "
-                "assert 'OPTIONAL_BACKEND_DRY_RUN' in text",
+                "assert '--check-only' in text",
             ],
         ),
         (
@@ -4558,121 +4263,6 @@ def run_checks(args: argparse.Namespace) -> Dict:
                 "assert 'args.forward_attn_implementation' in text; "
                 "assert '--require-cuda-visible-devices-match' in text; "
                 "assert 'matches_config' in text and 'CUDA_VISIBLE_DEVICES' in text",
-            ],
-        ),
-        (
-            "full_4090_dry_run",
-            [
-                "bash",
-                "-c",
-                "DIRECT_RUN=0 DRY_RUN=1 RUN_PREPARE=0 RUN_METADATA_PREPARE=0 CHECK_HF_ACCESS=0 CHECK_MODEL_FORWARD=0 RUN_PREWARM=0 CHECK_OPTIONAL_BACKEND_RESOLUTION=0 CHECK_QUANT_RUNTIME=0 CONFIG=configs/edge_4090_matrix.json bash scripts/run_edge_4090_full.sh",
-            ],
-        ),
-        (
-            "full_4090_dry_run_reports_under_dry_root",
-            [
-                sys.executable,
-                "-c",
-                "from pathlib import Path; root=Path('/tmp/llmcbench_edge_4090_dryrun'); "
-                "assert (root/'edge_asset_audit.json').exists(); "
-                "assert (root/'edge_preflight_report.json').exists(); "
-                "assert (root/'edge_handoff_manifest.json').exists(); "
-                "assert (root/'target_readiness.json').exists(); "
-                "assert not (root/'edge_results_bundle').exists(); "
-                "assert not (root/'edge_results_bundle.tar.gz').exists()",
-            ],
-        ),
-        (
-            "full_4090_dry_run_prepare_report",
-            [
-                "bash",
-                "-c",
-                "rm -rf /tmp/llmcbench_edge_4090_prepare_dryrun; "
-                "DIRECT_RUN=0 DRY_RUN=1 RUN_PREPARE=0 RUN_METADATA_PREPARE=1 CHECK_HF_ACCESS=0 CHECK_MODEL_FORWARD=0 RUN_PREWARM=0 CHECK_OPTIONAL_BACKEND_RESOLUTION=0 CHECK_QUANT_RUNTIME=0 DRY_RUN_OUTPUT_ROOT=/tmp/llmcbench_edge_4090_prepare_dryrun CONFIG=configs/edge_4090_matrix.json bash scripts/run_edge_4090_full.sh >/tmp/llmcbench_edge_4090_prepare_dryrun.log && "
-                "python3 - <<'PY'\n"
-                "import json\n"
-                "from pathlib import Path\n"
-                "root=Path('/tmp/llmcbench_edge_4090_prepare_dryrun')\n"
-                "report=root/'edge_prepare_metadata_report.json'\n"
-                "assert report.exists(), report\n"
-                "data=json.loads(report.read_text())\n"
-                "assert data['ok'] is True\n"
-                "assert data['dry_run'] is True\n"
-                "assert data['metadata_only'] is True\n"
-                "assert data['environment']['HF_ENDPOINT'] == 'https://hf-mirror.com'\n"
-                "manifest=json.loads((root/'edge_handoff_manifest.json').read_text())\n"
-                "assert manifest['paths']['output_root'] == str(root)\n"
-                "assert manifest['config']['path'] == 'configs/edge_4090_matrix.json'\n"
-                "assert manifest['target_environment']['memory_controls']['deployment_memory_limit_gb'] == 24\n"
-                "assert manifest['target_environment']['memory_controls']['deployment_batch_size'] == 1\n"
-                "PY",
-            ],
-        ),
-        (
-            "full_4090_precompressed_default_groups_prepare_only",
-            [
-                "bash",
-                "-c",
-                "rm -rf /tmp/llmcbench_edge_4090_precompressed_groups; "
-                "DIRECT_RUN=0 DRY_RUN=1 RUN_PRECOMPRESSED_PREPARE=1 PRECOMPRESSED_PREPARE_ONLY=1 "
-                "RUN_TARGET_PATH_PREPARE=0 RUN_HANDOFF_MANIFEST=0 RUN_PREWARM=0 "
-                "CHECK_HF_ACCESS=0 CHECK_MODEL_FORWARD=0 "
-                "DRY_RUN_OUTPUT_ROOT=/tmp/llmcbench_edge_4090_precompressed_groups "
-                "PRECOMPRESSED_LOCAL_ROOT=/tmp/llmcbench_edge_4090_precompressed_groups/precompressed "
-                "CONFIG=configs/edge_4090_matrix.json bash scripts/run_edge_4090_full.sh >/tmp/llmcbench_edge_4090_precompressed_groups.log && "
-                "python3 - <<'PY'\n"
-                "import json\n"
-                "from pathlib import Path\n"
-                "root=Path('/tmp/llmcbench_edge_4090_precompressed_groups')\n"
-                "report=json.loads((root/'edge_prepare_precompressed_report.json').read_text())\n"
-                "cfg=json.loads((root/'edge_matrix_with_precompressed.json').read_text())\n"
-                "assert report['ok'] is True and report['combined'] is True\n"
-                "assert len(report['reports']) == 2\n"
-                "assert cfg['precompressed_paths']['LLaMA3-8B']['gptq'] == str(root/'precompressed'/'LLaMA3-8B-gptq')\n"
-                "assert cfg['precompressed_paths']['LLaMA3-8B']['awq'] == str(root/'precompressed'/'LLaMA3-8B-awq')\n"
-                "assert cfg['precompressed_paths']['LLaMA3-8B']['smoothquant'] == str(root/'precompressed'/'LLaMA3-8B-smoothquant')\n"
-                "assert 'omniquant' not in cfg['precompressed_paths']['LLaMA3-8B']\n"
-                "assert cfg['precompressed_paths']['Qwen3-8B']['omniquant'] == str(root/'precompressed'/'Qwen3-8B-omniquant')\n"
-                "PY",
-            ],
-        ),
-        (
-            "full_4090_dry_run_precompressed_config",
-            [
-                "bash",
-                "-c",
-                "rm -rf /tmp/llmcbench_edge_4090_precompressed_dryrun; "
-                "DIRECT_RUN=0 DRY_RUN=1 RUN_PRECOMPRESSED_PREPARE=1 PRECOMPRESSED_MODELS=LLaMA3-8B "
-                "PRECOMPRESSED_METHODS=omniquant PRECOMPRESSED_METADATA_ONLY=1 "
-                "PRECOMPRESSED_REPOS='LLaMA3-8B:omniquant=compressa-ai/Saiga-Llama-3-8B-OmniQuant' "
-                "CHECK_HF_ACCESS=0 CHECK_MODEL_FORWARD=0 RUN_PREWARM=0 CHECK_OPTIONAL_BACKEND_RESOLUTION=0 CHECK_QUANT_RUNTIME=0 "
-                "LLMCBENCH_ROOT=/tmp/llmcbench_edge_4090_precompressed_dryrun/runtime "
-                "DRY_RUN_OUTPUT_ROOT=/tmp/llmcbench_edge_4090_precompressed_dryrun "
-                "CONFIG=configs/edge_4090_matrix.json bash scripts/run_edge_4090_full.sh >/tmp/llmcbench_edge_4090_precompressed_dryrun.log && "
-                "python3 - <<'PY'\n"
-                "import json\n"
-                "from pathlib import Path\n"
-                "root=Path('/tmp/llmcbench_edge_4090_precompressed_dryrun')\n"
-                "cfg=json.loads((root/'edge_matrix_with_precompressed.json').read_text())\n"
-                "assert cfg['defaults']['output_root'] == '/data/outputs/llmcbench_edge_4090'\n"
-                "path=cfg['precompressed_paths']['LLaMA3-8B']['omniquant']\n"
-                "assert path == str(root/'runtime'/'models'/'precompressed'/'LLaMA3-8B-omniquant')\n"
-                "prepare=json.loads((root/'edge_prepare_precompressed_report.json').read_text())\n"
-                "assert prepare['items'][0]['repo'] == 'compressa-ai/Saiga-Llama-3-8B-OmniQuant'\n"
-                "manifest=json.loads((root/'edge_handoff_manifest.json').read_text())\n"
-                "assert manifest['paths']['output_root'] == str(root)\n"
-                "assert manifest['config']['path'] == str(root/'edge_matrix_with_precompressed.json')\n"
-                "finalize=json.loads((root/'matrix_finalize_report.json').read_text())\n"
-                "assert finalize['output_root'] == str(root)\n"
-                "assert finalize['resolved_config'] == str(root/'matrix_config_resolved.json')\n"
-                "assert all(step.get('status') == 'dry_run' for step in finalize['steps'])\n"
-                "run=json.loads((root/'matrix_run_report.json').read_text())\n"
-                "assert run['resolved_config'] == str(root/'matrix_config_resolved.json')\n"
-                "job=[item for item in run['jobs'] if item['model']=='LLaMA3-8B' and item['method']=='omniquant'][0]\n"
-                "assert job['status'] == 'dry_run'\n"
-                "assert job['precompressed_path'] == path\n"
-                "assert not any(item['model']=='LLaMA3-8B' and item['method']=='omniquant' for item in run['skipped_external_not_configured'])\n"
-                "PY",
             ],
         ),
         (
@@ -9879,6 +9469,12 @@ def run_checks(args: argparse.Namespace) -> Dict:
             ],
         ),
     ]
+    if args.only:
+        wanted = set(args.only)
+        checks = [(name, cmd) for name, cmd in checks if name in wanted]
+        missing = sorted(wanted - {name for name, _cmd in checks})
+        if missing:
+            raise SystemExit(f"Unknown smoke checks: {missing}")
     results = [_run(name, cmd) for name, cmd in checks]
     report = {
         "ok": all(item["ok"] for item in results),
@@ -9897,6 +9493,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Run lightweight LLMCBench edge smoke checks.")
     parser.add_argument("--config", default="configs/edge_4090_matrix.json")
     parser.add_argument("--output", default="outputs/smoke_report.json")
+    parser.add_argument("--only", action="append", default=[], help="Run one named check; repeat as needed.")
     return parser
 
 

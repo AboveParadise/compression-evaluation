@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""Run the prepared RTX 4090 benchmark matrix."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT_ROOT))
+
+from tools.run_edge_matrix import build_parser as build_matrix_parser
+from tools.run_edge_matrix import run_matrix
+
+
+RUNTIME_ROOT = Path(os.environ.get("LLMCBENCH_ROOT", PROJECT_ROOT / ".llmcbench")).expanduser()
+DEFAULT_CONFIG = RUNTIME_ROOT / "outputs" / "llmcbench_edge_4090" / "edge_4090_prepared_models.json"
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", default=str(DEFAULT_CONFIG))
+    parser.add_argument("--cuda-visible-devices", default="0")
+    args = parser.parse_args()
+    config = Path(args.config).expanduser()
+    if not config.is_file():
+        raise SystemExit(
+            f"缺少已准备模型配置：{config}\n"
+            "请先运行：bash scripts/prepare_4090_models.sh"
+        )
+    matrix_args = build_matrix_parser().parse_args(
+        [
+            "--config",
+            str(config),
+            "--cuda-visible-devices",
+            args.cuda_visible_devices,
+            "--stop-on-error",
+            "--finalize",
+        ]
+    )
+    run_matrix(matrix_args)
+
+
+if __name__ == "__main__":
+    main()

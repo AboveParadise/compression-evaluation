@@ -125,19 +125,17 @@ def run_preflight(args: argparse.Namespace) -> Dict:
         optional_cmd = [
             "bash",
             "scripts/setup_optional_backends.sh",
+            "--check-only",
+            "--report",
+            str(optional_report),
         ]
-        env = dict(**{
-            "OPTIONAL_BACKEND_DRY_RUN": "1",
-            "INSTALL_GPTQMODEL": "0",
-            "REPORT_OUTPUT": str(optional_report),
-        })
         print(f"[preflight] optional_backend_resolution: {' '.join(optional_cmd)}")
         proc = subprocess.run(
             optional_cmd,
             text=True,
             capture_output=True,
             check=False,
-            env={**dict(os.environ), **env},
+            env=dict(os.environ),
         )
         steps.append(
             {
@@ -182,42 +180,17 @@ def run_preflight(args: argparse.Namespace) -> Dict:
             }
         )
 
-    if not args.skip_prewarm_dry_run:
-        prewarm_cmd = [
-            sys.executable,
-            "tools/prewarm_lm_eval_tasks.py",
-            "--config",
-            args.config,
-            "--dry-run",
-            "--sleep-seconds",
-            "0",
-            "--report-output",
-            str(Path(args.output).expanduser().parent / "edge_prewarm_dry_run_report.json"),
-        ]
-        for model_name in args.prewarm_model:
-            prewarm_cmd.extend(["--only-model", model_name])
-        if args.prewarm_all_models:
-            prewarm_cmd.append("--all-models")
-        if args.expand_mmlu:
-            prewarm_cmd.append("--expand-mmlu")
-        if args.prewarm_tasks:
-            prewarm_cmd.extend(["--tasks", args.prewarm_tasks])
-        steps.append(_run_step("prewarm_dry_run", prewarm_cmd, required=True))
-
     matrix_cmd = [
         sys.executable,
-        "tools/run_edge_matrix.py",
-        "--config",
+        "-c",
+        (
+            "import json,sys; from pathlib import Path; "
+            "p=json.loads(Path(sys.argv[1]).read_text()); "
+            "assert p.get('models') and p.get('methods') and p.get('defaults')"
+        ),
         args.config,
-        "--dry-run",
     ]
-    matrix_cmd.extend(["--output-root", args.output_root or "/tmp/llmcbench_edge_preflight_dryrun"])
-    if args.cuda_visible_devices:
-        matrix_cmd.extend(["--cuda-visible-devices", args.cuda_visible_devices])
-    if args.finalize_dry_run:
-        matrix_cmd.append("--finalize")
-    _extend_filters(matrix_cmd, args)
-    steps.append(_run_step("matrix_dry_run", matrix_cmd, required=True))
+    steps.append(_run_step("matrix_config", matrix_cmd, required=True))
 
     ok = all(step["ok"] or not step["required"] for step in steps)
     report = {
@@ -244,8 +217,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Run a non-destructive LLMCBench edge 4090 preflight.")
     parser.add_argument("--config", default="configs/edge_4090_matrix.json")
     parser.add_argument("--output", default="outputs/edge_preflight_report.json")
-    parser.add_argument("--only-model", action="append", default=[], help="Repeatable model filter for matrix dry-run.")
-    parser.add_argument("--only-method", action="append", default=[], help="Repeatable method filter for matrix dry-run.")
+    parser.add_argument("--only-model", action="append", default=[], help="Repeatable model filter.")
+    parser.add_argument("--only-method", action="append", default=[], help="Repeatable method filter.")
     parser.add_argument("--output-root", default=None)
     parser.add_argument("--cuda-visible-devices", default=None)
     parser.add_argument("--check-hf-access", action="store_true")
@@ -254,17 +227,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--forward-attn-implementation", default="")
     parser.add_argument("--allow-blocked", action="store_true", help="Record environment failures without failing the preflight process.")
     parser.add_argument("--fail-on-blocked-methods", action="store_true", help="Treat method readiness blockers as preflight failures.")
-    parser.add_argument("--check-optional-backend-resolution", action="store_true", help="Run setup_optional_backends.sh in pip dry-run mode and write edge_optional_backends_report.json.")
-    parser.add_argument("--fail-on-optional-backend-resolution", action="store_true", help="Fail preflight if optional backend pip dry-run resolution fails.")
+    parser.add_argument("--check-optional-backend-resolution", action="store_true", help="Check installed optional backend imports.")
+    parser.add_argument("--fail-on-optional-backend-resolution", action="store_true", help="Fail if optional backend imports fail.")
     parser.add_argument("--check-quant-runtime", action="store_true", help="Run GPTQ/AWQ precompressed checkpoint runtime probes and write edge_quant_runtime_report.json.")
     parser.add_argument("--fail-on-quant-runtime", action="store_true", help="Fail preflight if GPTQ/AWQ runtime probes fail.")
     parser.add_argument("--quant-runtime-generate", action="store_true", help="Run one-token generation during GPTQ/AWQ runtime probes.")
-    parser.add_argument("--skip-prewarm-dry-run", action="store_true")
-    parser.add_argument("--prewarm-model", action="append", default=[], help="Repeatable model filter for prewarm dry-run.")
-    parser.add_argument("--prewarm-all-models", action="store_true")
-    parser.add_argument("--prewarm-tasks", default="piqa", help="Small task list for prewarm dry-run; set empty to use config tasks.")
-    parser.add_argument("--expand-mmlu", action="store_true")
-    parser.add_argument("--finalize-dry-run", action="store_true", help="Include matrix --finalize in the dry-run command.")
     return parser
 
 

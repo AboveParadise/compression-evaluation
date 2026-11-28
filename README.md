@@ -142,17 +142,7 @@ https://github.com/AboveParadise/compression-evaluation
 
 ### 4.3 配置国内镜像
 
-```bash
-export PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
-export PIP_TRUSTED_HOST=pypi.tuna.tsinghua.edu.cn
-export PIP_DEFAULT_TIMEOUT=600
-export PIP_RETRIES=20
-
-# 已确认包含 torch/torchvision/torchaudio 的 Python 3.10 + cu124 wheel
-export PYTORCH_INDEX_URL=https://mirror.sjtu.edu.cn/pytorch-wheels/cu124
-```
-
-这些变量只对当前终端有效，不会永久修改系统 pip 配置。
+安装程序已内置清华 PyPI 镜像、上海交大 PyTorch cu124 镜像、超时和重试配置，不需要手动设置环境变量。
 
 ### 4.4 安装并验证软件环境
 
@@ -162,11 +152,7 @@ export PYTORCH_INDEX_URL=https://mirror.sjtu.edu.cn/pytorch-wheels/cu124
 bash scripts/install_4090_environment.sh
 ```
 
-脚本默认创建仓库本地 venv：
-
-```bash
-source .llmcbench/venv/bin/activate
-```
+脚本默认创建仓库本地 `.llmcbench/venv`；后续命令会自动使用该环境，不需要手动激活。
 
 验证环境：
 
@@ -191,8 +177,7 @@ python -c "import torch; print(torch.__version__, torch.version.cuda, torch.back
 ### 4.5 准备数据集
 
 ```bash
-source .llmcbench/venv/bin/activate
-python scripts/prepare_4090_datasets.py
+bash scripts/prepare_4090_datasets.sh
 ```
 
 脚本行为：
@@ -220,26 +205,15 @@ python scripts/prepare_4090_datasets.py
 只准备某一类数据时：
 
 ```bash
-python scripts/prepare_4090_datasets.py --family piqa
-python scripts/prepare_4090_datasets.py --family mmlu
+bash scripts/prepare_4090_datasets.sh --family piqa
 ```
 
 支持的 `--family`：`mmlu`、`arc`、`hellaswag`、`piqa`、`winogrande`。
 
 ### 4.6 准备 Base 模型和压缩模型
 
-先确保 GPU 空闲：
-
 ```bash
-nvidia-smi
-```
-
-建议在 tmux 中运行：
-
-```bash
-tmux new -s llmcbench
-source .llmcbench/venv/bin/activate
-bash scripts/prepare_4090_models.sh 2>&1 | tee .llmcbench/outputs/prepare_models.log
+bash scripts/prepare_4090_models.sh
 ```
 
 模型准备可能持续数小时。下载失败时可重跑，完整 checkpoint 会自动跳过；不完整下载会移动到带时间戳的隔离目录，避免污染本地压缩输出。
@@ -247,8 +221,7 @@ bash scripts/prepare_4090_models.sh 2>&1 | tee .llmcbench/outputs/prepare_models
 成功结束时应看到：
 
 ```text
-Quantization alignment verified: GPTQ/AWQ/OmniQuant=W4G128; SmoothQuant=W8A8
-Prepared model config: .../edge_4090_prepared_models.json
+模型准备完成：.../edge_4090_prepared_models.json
 ```
 
 生成的最终矩阵配置：
@@ -262,13 +235,13 @@ Prepared model config: .../edge_4090_prepared_models.json
 只验证已有资产：
 
 ```bash
-VERIFY_ONLY=1 bash scripts/prepare_4090_models.sh
+bash scripts/prepare_4090_models.sh --verify-only
 ```
 
 强制重新生成某个已有输出前，建议先备份；全局强制模式为：
 
 ```bash
-FORCE=1 bash scripts/prepare_4090_models.sh
+bash scripts/prepare_4090_models.sh --force
 ```
 
 ## 5. 运行命令
@@ -277,12 +250,12 @@ FORCE=1 bash scripts/prepare_4090_models.sh
 bash scripts/run_edge_4090_full.sh
 ```
 
-脚本默认读取已准备好的模型配置，直接运行两模型的评测矩阵，不再先执行 optional backend resolution、数据预热或整套 preflight。终端只显示当前模型、当前指标以及每个 checkpoint 完成后的 lm-evaluation-harness 风格结果表；完整 JSON 仅写入结果文件。
+脚本默认读取已准备好的模型配置，直接运行两模型的评测矩阵，不再先执行 optional backend resolution、数据预热或整套 preflight。终端只显示当前模型、当前指标、五个精度任务的进度条，以及每个 checkpoint 完成后的 lm-evaluation-harness 风格结果表；完整 JSON 仅写入结果文件。
 
 
 ## 6. 单独运行某个评测工具
 
-三个脚本默认评测已准备好的 `Qwen3-8B/AWQ`，自动从最终矩阵配置读取 checkpoint、缓存路径和全部评测参数。需要更换对象时，修改 `scripts/edge_job_defaults.sh` 顶部的模型与方法即可。
+三个脚本默认评测已准备好的 `Qwen3-8B/AWQ`，自动从最终矩阵配置读取 checkpoint、缓存路径和全部评测参数。Shell 文件只负责启动 Python，默认值与运行逻辑统一放在 `tools/run_edge_standalone.py`。
 
 ### 6.1 精度评测
 
@@ -316,23 +289,12 @@ bash scripts/run_edge_resource.sh
 | --- | --- |
 | `edge_env_report.json` | Python/CUDA/cuDNN/GPU 环境报告 |
 | `edge_4090_prepared_models.json` | Base 和 12 个压缩 checkpoint 的最终矩阵配置 |
-| `edge_handoff_manifest.json` | 代码版本、配置和运行命令交接清单 |
-| `edge_target_paths_report.json` | 模型、数据、prompt、calibration 路径准备报告 |
-| `edge_optional_backends_report.json` | 可选压缩后端解析报告 |
-| `edge_quant_runtime_report.json` | GPTQ/AWQ 等量化 checkpoint 加载与生成 probe |
-| `edge_preflight_report.json` | 正式运行前预检 |
-| `edge_prewarm_report.json` | 数据集和任务预热结果 |
 | `matrix_run_report.json` | 每个模型/方法任务状态 |
 | `matrix_finalize_report.json` | 收集、验证和报告渲染步骤状态 |
 | `matrix_results.json` | 完整机器可读结果 |
 | `matrix_results.csv` | 表格结果 |
 | `edge_report.md` | 可读实验报告 |
-| `edge_scorecard.json` | 综合评分和 Pareto 信息 |
-| `edge_scorecard.md` | 可读 scorecard |
 | `completion_audit.json` | 完成性与一致性审计 |
-| `target_readiness.json` | 目标机就绪状态 |
-| `edge_results_bundle.tar.gz` | 可搬运结果包 |
-| `edge_results_bundle/RESULTS_BUNDLE_MANIFEST.json` | 结果包文件大小与 SHA256 清单 |
 | `edge_results_bundle_verify.json` | 结果包 hash/结构验证 |
 | `edge_delivery_verify.json` | 根目录、bundle 和压缩包的最终一致性裁决 |
 

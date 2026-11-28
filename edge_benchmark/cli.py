@@ -69,6 +69,20 @@ def _print_progress(label: str) -> None:
     print(f"LLMCBENCH_PROGRESS\t{label}", flush=True)
 
 
+def _print_task_progress(index: int, total: int, task: str) -> None:
+    width = 20
+    filled = max(1, round(width * index / max(total, 1)))
+    bar = "█" * filled + "░" * (width - filled)
+    display_name = {
+        "mmlu": "MMLU",
+        "arc_challenge": "ARC-Challenge",
+        "hellaswag": "HellaSwag",
+        "piqa": "PIQA",
+        "winogrande": "WinoGrande",
+    }.get(task, task)
+    _print_progress(f"任务进度：[{bar}] {index}/{total} {display_name}")
+
+
 def _configure_hf_cache(cache_dir: Optional[str], data_dir: Optional[str]) -> Dict[str, str]:
     from .dataset_compat import configure_local_dataset_environment
 
@@ -665,7 +679,8 @@ def _run_split_accuracy(args: argparse.Namespace, model_path: str, output_root: 
         "task_outputs": {},
         "failed_tasks": {},
     }
-    for task in tasks:
+    for index, task in enumerate(tasks, start=1):
+        _print_task_progress(index, len(tasks), task)
         task_args = argparse.Namespace(**vars(args))
         task_args.model_path = model_path
         task_args.tasks = [task]

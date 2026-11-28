@@ -145,7 +145,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="Repeat to prepare a subset; defaults to all five dataset families.",
     )
     parser.add_argument("--skip-offline-verify", action="store_true")
-    parser.add_argument("--dry-run", action="store_true")
     return parser
 
 
@@ -158,13 +157,6 @@ def main() -> None:
     os.environ["HF_DATASETS_CACHE"] = str(cache)
     wanted = set(args.family)
     specs = [item for item in DATASETS if not wanted or item[0] in wanted]
-    plan = [
-        {"family": family, "dataset": dataset, "configs": configs}
-        for family, dataset, configs in specs
-    ]
-    if args.dry_run:
-        print(json.dumps({"cache_dir": str(cache), "snapshot_root": str(snapshot_root), "manifest": str(manifest), "plan": plan}, ensure_ascii=False, indent=2))
-        return
     cache.mkdir(parents=True, exist_ok=True)
     snapshot_root.mkdir(parents=True, exist_ok=True)
     snapshots = _download_snapshots(specs, snapshot_root, str(cache), args.retries, args.retry_delay)

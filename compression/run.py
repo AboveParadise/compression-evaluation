@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -103,7 +104,6 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-memory", default="0:22GiB,cpu:120GiB")
     parser.add_argument("--min-free-gpu-memory-gb", type=float, default=20.0)
     parser.add_argument("--overwrite", action="store_true")
-    parser.add_argument("--dry-run", action="store_true")
     return parser
 
 
@@ -118,9 +118,8 @@ def main() -> None:
         "setting_label": setting_label(args.method, setting),
         "command": command,
     }
-    print(json.dumps(payload, ensure_ascii=False, indent=2))
-    if args.dry_run:
-        return
+    if os.environ.get("LLMCBENCH_QUIET") != "1":
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
     raise SystemExit(subprocess.run(command, check=False).returncode)
 
 

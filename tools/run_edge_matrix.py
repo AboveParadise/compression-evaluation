@@ -496,9 +496,6 @@ def _finalize_outputs(args: argparse.Namespace, defaults: Dict) -> Dict:
 
     records = []
     for cmd in steps:
-        if args.dry_run:
-            records.append({"cmd": cmd, "status": "dry_run"})
-            continue
         proc = subprocess.run(cmd, text=True, capture_output=True, check=False)
         record = {
             "cmd": cmd,
@@ -537,7 +534,7 @@ def _finalize_outputs(args: argparse.Namespace, defaults: Dict) -> Dict:
             raise RuntimeError(json.dumps(report, ensure_ascii=False, indent=2))
 
     report = {
-        "ok": all(item.get("ok", False) or item.get("status") == "dry_run" for item in records),
+        "ok": all(item.get("ok", False) for item in records),
         "output_root": str(output_root),
         "results_json": str(results_json),
         "results_csv": str(results_csv),
@@ -630,8 +627,7 @@ def run_matrix(args: argparse.Namespace) -> None:
                             "job_overrides": job_defaults,
                         }
                     )
-                    if not args.dry_run:
-                        print_job_result_tables(output_root, model["name"], method)
+                    print_job_result_tables(output_root, model["name"], method)
                     continue
             precompressed_path = _precompressed_path(config, model["name"], method)
             env = _build_env(job_defaults, model, method, output_root, precompressed_path)
@@ -653,22 +649,8 @@ def run_matrix(args: argparse.Namespace) -> None:
                     continue
                 external_command = command
                 env["EXTERNAL_COMMAND"] = command
-            cmd = ["bash", "scripts/run_edge_pipeline.sh"]
+            cmd = [env.get("PYTHON_BIN", sys.executable), "tools/run_edge_pipeline.py"]
             print(f"正在评测模型：{model['name']}（{method}）", flush=True)
-            if args.dry_run:
-                job_records.append(
-                    {
-                        "model": model["name"],
-                        "method": method,
-                        "status": "dry_run",
-                        "summary": str(summary_path),
-                        "log": str(log_path),
-                        "precompressed_path": precompressed_path or None,
-                        "external_command": external_command,
-                        "job_overrides": job_defaults,
-                    }
-                )
-                continue
             started_at = time.time()
             returncode = _run_logged(cmd, env, log_path)
             elapsed = time.time() - started_at
@@ -749,7 +731,6 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--output-root", default=None)
     parser.add_argument("--cuda-visible-devices", default=None)
     parser.add_argument("--force", action="store_true", help="Re-run even if summary.json exists.")
-    parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--stop-on-error", action="store_true")
     parser.add_argument("--finalize", action="store_true", help="After matrix execution, collect, validate and render final result artifacts.")
     parser.add_argument("--finalize-only", action="store_true", help="Skip matrix execution and only collect, validate and render existing outputs.")
