@@ -711,9 +711,19 @@ def _run_split_accuracy(args: argparse.Namespace, model_path: str, output_root: 
         task_args.tasks = [task]
         task_args.output = str(output_root / "accuracy_tasks" / f"{task}.json")
         task_args.lm_eval_output = str(output_root / "lm_eval_raw" / task)
+        task_output = Path(task_args.output)
+        task_payload = None
+        if task_output.is_file():
+            try:
+                candidate = json.loads(task_output.read_text(encoding="utf-8"))
+                if isinstance(candidate.get("results"), dict) and candidate["results"]:
+                    task_payload = candidate
+            except (OSError, ValueError, TypeError):
+                task_payload = None
         try:
-            run_accuracy(task_args)
-            task_payload = json.loads(Path(task_args.output).read_text(encoding="utf-8"))
+            if task_payload is None:
+                run_accuracy(task_args)
+                task_payload = json.loads(task_output.read_text(encoding="utf-8"))
             merged["results"].update(task_payload.get("results", {}))
             merged["task_outputs"][task] = task_args.output
         except (Exception, SystemExit) as exc:

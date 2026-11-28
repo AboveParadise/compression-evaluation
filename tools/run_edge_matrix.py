@@ -633,7 +633,9 @@ def run_matrix(args: argparse.Namespace) -> None:
             env = _build_env(job_defaults, model, method, output_root, precompressed_path)
             if args.force:
                 env["OVERWRITE_COMPRESSED"] = "1"
-            if retry_failed_accuracy:
+            if retry_failed_accuracy or (
+                not summary_path.exists() and (output_root / "compression.json").is_file()
+            ):
                 env["REUSE_EXISTING_COMPRESSED"] = "1"
             external_command = None
             if (

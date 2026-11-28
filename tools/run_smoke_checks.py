@@ -3588,6 +3588,16 @@ def run_checks(args: argparse.Namespace) -> Dict:
             ],
         ),
         (
+            "split_accuracy_reuses_completed_task_outputs",
+            [
+                sys.executable,
+                "-c",
+                "from pathlib import Path; cli=Path('edge_benchmark/cli.py').read_text(); matrix=Path('tools/run_edge_matrix.py').read_text(); "
+                "assert 'if task_output.is_file()' in cli and 'candidate[\"results\"]' in cli; "
+                "assert 'not summary_path.exists() and (output_root / \"compression.json\").is_file()' in matrix",
+            ],
+        ),
+        (
             "full_4090_final_audit_assert",
             [
                 sys.executable,
