@@ -3604,6 +3604,20 @@ def run_checks(args: argparse.Namespace) -> Dict:
             ],
         ),
         (
+            "pipeline_reuses_compression_when_retrying_accuracy",
+            [
+                sys.executable,
+                "-c",
+                "import json,tempfile; from pathlib import Path; from edge_benchmark.cli import _load_existing_pipeline_compression; "
+                "root=Path(tempfile.mkdtemp(prefix='llmcbench-reuse-compression-')); checkpoint=root/'compressed'/'model'; checkpoint.mkdir(parents=True); "
+                "record={'manifest':{'compressed_model_path':str(checkpoint),'compression_method':'dense'}}; "
+                "(root/'compression.json').write_text(json.dumps(record)); manifest=_load_existing_pipeline_compression(root); "
+                "assert manifest['compressed_model_path']==str(checkpoint); assert manifest['reused_existing'] is True; "
+                "matrix=Path('tools/run_edge_matrix.py').read_text(); pipeline=Path('scripts/run_edge_pipeline.sh').read_text(); "
+                "assert 'env[\"REUSE_EXISTING_COMPRESSED\"] = \"1\"' in matrix; assert '--reuse-existing-compressed' in pipeline",
+            ],
+        ),
+        (
             "full_4090_final_audit_assert",
             [
                 sys.executable,

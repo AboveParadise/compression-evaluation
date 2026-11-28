@@ -571,6 +571,7 @@ def run_matrix(args: argparse.Namespace) -> None:
             output_root = _job_output_root(job_defaults, model["name"], method)
             summary_path = output_root / "summary.json"
             log_path = output_root / "job.log"
+            retry_failed_accuracy = False
             if summary_path.exists() and not args.force:
                 missing_existing = _missing_pipeline_artifacts(output_root)
                 if missing_existing:
@@ -615,6 +616,8 @@ def run_matrix(args: argparse.Namespace) -> None:
             env = _build_env(job_defaults, model, method, output_root, precompressed_path)
             if args.force:
                 env["OVERWRITE_COMPRESSED"] = "1"
+            if retry_failed_accuracy:
+                env["REUSE_EXISTING_COMPRESSED"] = "1"
             external_command = None
             if (
                 method in {"smoothquant", "omniquant"}

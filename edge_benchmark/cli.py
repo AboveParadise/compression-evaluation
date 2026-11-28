@@ -406,6 +406,32 @@ def _lm_eval_memory_args(value: Optional[str]) -> List[str]:
     return args
 
 
+def _load_existing_pipeline_compression(output_root: Path) -> Dict:
+    compression_path = output_root / "compression.json"
+    if not compression_path.is_file():
+        raise RuntimeError(
+            f"Cannot reuse compression because {compression_path} does not exist."
+        )
+    try:
+        payload = json.loads(compression_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError) as exc:
+        raise RuntimeError(f"Cannot reuse invalid compression record {compression_path}: {exc}") from exc
+    manifest = payload.get("manifest")
+    if not isinstance(manifest, dict) or not manifest.get("compressed_model_path"):
+        raise RuntimeError(
+            f"Cannot reuse compression because {compression_path} has no compressed_model_path."
+        )
+    compressed_model_path = Path(str(manifest["compressed_model_path"])).expanduser()
+    if not compressed_model_path.is_dir():
+        raise RuntimeError(
+            f"Cannot reuse compression because checkpoint directory is missing: {compressed_model_path}"
+        )
+    reused = dict(manifest)
+    reused["reused_existing"] = True
+    reused["reused_from"] = str(compression_path)
+    return reused
+
+
 def run_pipeline(args: argparse.Namespace) -> None:
     _apply_cuda_default_max_memory(args)
     _check_gpu_memory_budget(args)
@@ -416,7 +442,9 @@ def run_pipeline(args: argparse.Namespace) -> None:
     )
     args.compressed_output_dir = str(compressed_dir)
 
-    if args.use_precompressed:
+    if getattr(args, "reuse_existing_compressed", False):
+        manifest = _load_existing_pipeline_compression(output_root)
+    elif args.use_precompressed:
         paper_protocol = getattr(args, "paper_protocol", "")
         paper_attestation = _precompressed_paper_protocol(args.model_path, paper_protocol)
         if getattr(args, "require_paper_protocol_attestation", False) and (
@@ -1415,6 +1443,7 @@ def add_pipeline_eval_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--deployment-memory-limit-gb", type=float, default=DEFAULT_DEPLOYMENT_MEMORY_LIMIT_GB, help="Fail deployment if peak allocated/reserved GPU memory exceeds this value. 0 disables the check.")
     parser.add_argument("--sparsity-sample-tensors", type=int, default=-1, help="-1 checks all tensors.")
     parser.add_argument("--use-precompressed", action="store_true", help="Treat --model-path as an already compressed checkpoint and skip the compression step.")
+    parser.add_argument("--reuse-existing-compressed", action="store_true", help="Reuse output-root/compression.json and its checkpoint when retrying evaluation.")
     parser.add_argument("--skip-accuracy", action="store_true")
     parser.add_argument("--split-accuracy-tasks", action="store_true", help="Run lm-eval tasks one at a time and merge accuracy.json.")
     parser.add_argument("--continue-on-accuracy-error", action="store_true", help="With --split-accuracy-tasks, keep successful task outputs when one task fails.")

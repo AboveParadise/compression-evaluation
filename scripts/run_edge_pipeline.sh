@@ -168,6 +168,10 @@ if [[ "${USE_PRECOMPRESSED:-0}" == "1" ]]; then
   ARGS+=(--use-precompressed)
 fi
 
+if [[ "${REUSE_EXISTING_COMPRESSED:-0}" == "1" ]]; then
+  ARGS+=(--reuse-existing-compressed)
+fi
+
 if [[ "${SKIP_ACCURACY:-0}" == "1" ]]; then
   ARGS+=(--skip-accuracy)
 fi
