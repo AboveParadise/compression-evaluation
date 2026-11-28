@@ -3621,9 +3621,22 @@ def run_checks(args: argparse.Namespace) -> Dict:
                 sys.executable,
                 "-c",
                 "from edge_benchmark.console_report import _display_width,_render_table; "
-                "table=_render_table(['指标','结果','单位'],[['每条输出长度','128','tokens/prompt'],['推理速度','34.7902','tokens/s'],['峰值显存','16.0723','GB']]); "
+                "table=_render_table(['指标','结果'],[['每条输出长度 (tokens/prompt)','128'],['推理速度 (tokens/s)','34.7902'],['峰值显存 (GB)','16.0723']]); "
                 "lines=table.splitlines(); separators=[_display_width(line[:line.index('|',2)]) for line in lines if not line.startswith('|-')]; "
                 "assert _display_width('每条输出长度')==12; assert len(set(separators))==1, table",
+            ],
+        ),
+        (
+            "dense_sparsity_is_semantic_zero_and_units_are_inline",
+            [
+                sys.executable,
+                "-c",
+                "from pathlib import Path; cli=Path('edge_benchmark/cli.py').read_text(); report=Path('edge_benchmark/console_report.py').read_text(); "
+                "assert 'if method in {\"wanda\", \"sparsegpt\"}' in cli; "
+                "assert 'param_stats[\"sparsity\"] = float(args.sparsity)' in cli; "
+                "assert 'param_stats[\"sparsity\"] = 0.0' in cli and 'observed_zero_fraction' in cli; "
+                "assert '_render_table([\"指标\", \"结果\"], rows)' in report; "
+                "assert 'Checkpoint 存储 (GB)' in report and '推理速度 (tokens/s)' in report",
             ],
         ),
         (

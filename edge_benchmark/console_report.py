@@ -152,29 +152,32 @@ def _metric_table(deployment: Dict, resource: Dict, sections: set[str]) -> str:
     if "deployment" in sections:
         metrics.extend(
             [
-                ("每条输出长度", deployment.get("max_new_tokens"), "tokens/prompt"),
-                ("推理速度", deployment.get("tokens_per_second"), "tokens/s"),
-                ("峰值显存", deployment.get("deployment_memory_measured_peak_gb"), "GB"),
+                ("每条输出长度 (tokens/prompt)", deployment.get("max_new_tokens"), "number"),
+                ("推理速度 (tokens/s)", deployment.get("tokens_per_second"), "number"),
+                ("峰值显存 (GB)", deployment.get("deployment_memory_measured_peak_gb"), "number"),
             ]
         )
     if "resource" in sections:
         metrics.extend(
             [
-                ("Checkpoint 存储", resource.get("storage_gb"), "GB"),
-                ("稀疏率", (resource.get("parameter_stats") or {}).get("sparsity"), ""),
-                ("FLOPs", compute.get("flops"), ""),
-                ("MACs", compute.get("macs"), ""),
+                ("Checkpoint 存储 (GB)", resource.get("storage_gb"), "number"),
+                ("稀疏率", (resource.get("parameter_stats") or {}).get("sparsity"), "sparsity"),
+                ("FLOPs", compute.get("flops"), "text"),
+                ("MACs", compute.get("macs"), "text"),
             ]
         )
-    for name, value, unit in metrics:
-        if isinstance(value, float):
+    for name, value, kind in metrics:
+        if kind == "sparsity" and isinstance(value, (int, float)):
+            percent = value * 100
+            rendered = "0" if percent == 0 else f"{percent:g}%"
+        elif isinstance(value, float):
             rendered = f"{value:.4f}"
         elif value is None:
             rendered = "-"
         else:
             rendered = str(value)
-        rows.append([name, rendered, unit])
-    return _render_table(["指标", "结果", "单位"], rows)
+        rows.append([name, rendered])
+    return _render_table(["指标", "结果"], rows)
 
 
 def print_job_result_tables(

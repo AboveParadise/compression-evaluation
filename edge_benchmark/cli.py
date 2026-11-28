@@ -1072,10 +1072,18 @@ def run_resource(args: argparse.Namespace, runtime: Optional[Dict] = None) -> No
             f"model load failed; using config-only analytical estimate: {load_error}",
             param_stats.get("total_params"),
         )
+    method = (args.compression_method or "").lower()
+    observed_zero_fraction = param_stats.get("sparsity")
+    param_stats["observed_zero_fraction"] = observed_zero_fraction
+    if method in {"wanda", "sparsegpt"}:
+        param_stats["sparsity"] = float(args.sparsity)
+        param_stats["nonzero_ratio"] = 1.0 - float(args.sparsity)
+    else:
+        param_stats["sparsity"] = 0.0
+        param_stats["nonzero_ratio"] = 1.0
     effective_storage_bytes = None
     if storage_bytes is not None and param_stats["nonzero_ratio"] is not None:
         effective_storage_bytes = storage_bytes * param_stats["nonzero_ratio"]
-    method = (args.compression_method or "").lower()
     quantization_storage = inspect_quantization_storage(Path(args.model_path))
     effective_quantized_storage_bytes = None
     if (
