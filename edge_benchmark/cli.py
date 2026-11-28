@@ -69,10 +69,7 @@ def _print_progress(label: str) -> None:
     print(f"LLMCBENCH_PROGRESS\t{label}", flush=True)
 
 
-def _print_task_progress(index: int, total: int, task: str) -> None:
-    width = 20
-    filled = max(1, round(width * index / max(total, 1)))
-    bar = "█" * filled + "░" * (width - filled)
+def _print_current_task(task: str) -> None:
     display_name = {
         "mmlu": "MMLU",
         "arc_challenge": "ARC-Challenge",
@@ -80,7 +77,49 @@ def _print_task_progress(index: int, total: int, task: str) -> None:
         "piqa": "PIQA",
         "winogrande": "WinoGrande",
     }.get(task, task)
-    _print_progress(f"任务进度：[{bar}] {index}/{total} {display_name}")
+    _print_progress(f"正在评测任务：{display_name}")
+
+
+def _visible_tqdm_line(text: str) -> bool:
+    return any(
+        marker in text
+        for marker in (
+            "Loading checkpoint shards",
+            "Loading safetensors checkpoint shards",
+            "Loading weights",
+            "Running loglikelihood requests",
+            "Running generate_until requests",
+            "Checking cached requests",
+        )
+    )
+
+
+def _stream_lm_eval_output(process: subprocess.Popen, handle) -> None:
+    assert process.stdout is not None
+    buffer = ""
+    while True:
+        character = process.stdout.read(1)
+        if character == "":
+            break
+        handle.write(character)
+        handle.flush()
+        if character in {"\r", "\n"}:
+            clean = buffer.strip()
+            if clean and _visible_tqdm_line(clean):
+                if os.environ.get("LLMCBENCH_DIRECT_PROGRESS") == "1":
+                    end = "\n" if "100%|" in clean else "\r"
+                    print(clean, end=end, flush=True)
+                else:
+                    print(f"LLMCBENCH_TQDM\t{clean}", flush=True)
+            buffer = ""
+        else:
+            buffer += character
+    clean = buffer.strip()
+    if clean and _visible_tqdm_line(clean):
+        if os.environ.get("LLMCBENCH_DIRECT_PROGRESS") == "1":
+            print(clean, flush=True)
+        else:
+            print(f"LLMCBENCH_TQDM\t{clean}", flush=True)
 
 
 def _configure_hf_cache(cache_dir: Optional[str], data_dir: Optional[str]) -> Dict[str, str]:
@@ -125,9 +164,11 @@ def _run_lm_eval_subprocess(cmd: List[str], env: Dict[str, str], args: argparse.
                 cmd,
                 env=env,
                 text=True,
-                stdout=handle,
+                stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
+                bufsize=1,
             )
+            _stream_lm_eval_output(process, handle)
             returncode = process.wait()
         log_tail = log_path.read_text(encoding="utf-8", errors="replace")[-8000:]
         return returncode, log_tail, None, str(log_path)
@@ -704,8 +745,8 @@ def _run_split_accuracy(args: argparse.Namespace, model_path: str, output_root: 
         "task_outputs": {},
         "failed_tasks": {},
     }
-    for index, task in enumerate(tasks, start=1):
-        _print_task_progress(index, len(tasks), task)
+    for task in tasks:
+        _print_current_task(task)
         task_args = argparse.Namespace(**vars(args))
         task_args.model_path = model_path
         task_args.tasks = [task]

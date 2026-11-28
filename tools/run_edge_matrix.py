@@ -199,7 +199,6 @@ def _build_env(defaults: Dict, model: Dict, method: str, output_root: Path, prec
         "USE_PRECOMPRESSED": "1" if precompressed_path else "0",
         "LLMCBENCH_QUIET": "1",
         "TRANSFORMERS_VERBOSITY": "error",
-        "HF_HUB_DISABLE_PROGRESS_BARS": "1",
         "DATASETS_VERBOSITY": "error",
     }
     for key, value in mapping.items():
@@ -261,12 +260,46 @@ def _run_logged(cmd: List[str], env: Dict[str, str], log_path: Path) -> int:
             bufsize=1,
         )
         assert proc.stdout is not None
-        for line in proc.stdout:
-            handle.write(line)
+        buffer = ""
+        while True:
+            character = proc.stdout.read(1)
+            if character == "":
+                break
+            handle.write(character)
             handle.flush()
-            if line.startswith("LLMCBENCH_PROGRESS\t"):
-                print(line.split("\t", 1)[1].rstrip(), flush=True)
+            if character in {"\r", "\n"}:
+                _print_runtime_record(buffer)
+                buffer = ""
+            else:
+                buffer += character
+        if buffer:
+            _print_runtime_record(buffer)
         return proc.wait()
+
+
+def _print_runtime_record(record: str) -> None:
+    clean = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", record).strip()
+    if not clean:
+        return
+    if clean.startswith("LLMCBENCH_PROGRESS\t"):
+        print(clean.split("\t", 1)[1], flush=True)
+        return
+    if clean.startswith("LLMCBENCH_TQDM\t"):
+        clean = clean.split("\t", 1)[1]
+    elif not any(
+        marker in clean
+        for marker in (
+            "Loading checkpoint shards",
+            "Loading safetensors checkpoint shards",
+            "Loading weights",
+            "Running loglikelihood requests",
+            "Running generate_until requests",
+            "Checking cached requests",
+        )
+    ):
+        return
+    end = "\n" if "100%|" in clean else "\r"
+    print(clean, end=end, flush=True)
 
 
 def _git_value(args: List[str]) -> str:

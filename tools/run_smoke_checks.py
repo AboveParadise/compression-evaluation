@@ -3573,7 +3573,8 @@ def run_checks(args: argparse.Namespace) -> Dict:
                 "matrix=Path('tools/run_edge_matrix.py').read_text(); cli=Path('edge_benchmark/cli.py').read_text(); "
                 "assert 'subprocess.Popen' in matrix and 'LLMCBENCH_PROGRESS' in matrix; "
                 "assert '正在评测指标：稀疏量化精度' in cli and '正在评测指标：部署能力' in cli and '正在评测指标：推理资源' in cli; "
-                "assert '任务进度：[' in cli and 'enumerate(tasks, start=1)' in cli",
+                "assert '正在评测任务：' in cli and '_visible_tqdm_line' in cli; "
+                "assert 'LLMCBENCH_TQDM' in matrix",
             ],
         ),
         (
@@ -3585,6 +3586,20 @@ def run_checks(args: argparse.Namespace) -> Dict:
                 "root=Path(tempfile.mkdtemp(prefix='llmcbench-lm-eval-log-')); args=argparse.Namespace(lm_eval_output=str(root/'raw'),stream_output=False); "
                 "os.environ['LLMCBENCH_QUIET']='1'; code,out,err,log=_run_lm_eval_subprocess([sys.executable,'-c','print(123)'],os.environ.copy(),args); "
                 "assert code==0 and out.strip()=='123' and err is None; assert Path(log).read_text().strip()=='123'",
+            ],
+        ),
+        (
+            "model_loading_and_task_tqdm_are_visible",
+            [
+                sys.executable,
+                "-c",
+                "import argparse,contextlib,io,os,sys,tempfile; from pathlib import Path; from edge_benchmark.cli import _run_lm_eval_subprocess; "
+                "root=Path(tempfile.mkdtemp(prefix='llmcbench-visible-progress-')); args=argparse.Namespace(lm_eval_output=str(root/'raw'),stream_output=False); "
+                "os.environ['LLMCBENCH_QUIET']='1'; os.environ.pop('LLMCBENCH_DIRECT_PROGRESS',None); out=io.StringIO(); "
+                "code='import sys; sys.stderr.write(\"Loading checkpoint shards: 50%|x\\\\rLoading checkpoint shards: 100%|x\\\\nRunning loglikelihood requests: 25%|x\\\\rRunning loglikelihood requests: 100%|x\\\\n\"); sys.stderr.flush()'; "
+                "ctx=contextlib.redirect_stdout(out); ctx.__enter__(); result=_run_lm_eval_subprocess([sys.executable,'-c',code],os.environ.copy(),args); ctx.__exit__(None,None,None); "
+                "text=out.getvalue(); assert result[0]==0; assert text.count('LLMCBENCH_TQDM')==4; "
+                "assert 'Loading checkpoint shards: 50%' in text and 'Running loglikelihood requests: 100%' in text",
             ],
         ),
         (

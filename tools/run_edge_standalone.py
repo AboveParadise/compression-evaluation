@@ -142,10 +142,7 @@ def _replace_argument(command: List[str], flag: str, value: str) -> None:
     command[command.index(flag) + 1] = value
 
 
-def _task_progress(index: int, total: int, task: str) -> None:
-    width = 20
-    filled = max(1, round(width * index / max(total, 1)))
-    bar = "█" * filled + "░" * (width - filled)
+def _current_task(task: str) -> None:
     display = {
         "mmlu": "MMLU",
         "arc_challenge": "ARC-Challenge",
@@ -153,7 +150,7 @@ def _task_progress(index: int, total: int, task: str) -> None:
         "piqa": "PIQA",
         "winogrande": "WinoGrande",
     }.get(task, task)
-    print(f"任务进度：[{bar}] {index}/{total} {display}", flush=True)
+    print(f"正在评测任务：{display}", flush=True)
 
 
 def _run_accuracy_tasks(command: List[str], output_root: Path, defaults: Dict, env: Dict[str, str]) -> None:
@@ -161,8 +158,8 @@ def _run_accuracy_tasks(command: List[str], output_root: Path, defaults: Dict, e
     merged: Dict = {}
     results: Dict = {}
     task_outputs: Dict[str, str] = {}
-    for index, task in enumerate(tasks, start=1):
-        _task_progress(index, len(tasks), task)
+    for task in tasks:
+        _current_task(task)
         task_command = list(command)
         output = output_root / "accuracy_tasks" / f"{task}.json"
         raw_output = output_root / "lm_eval_raw" / task
@@ -214,8 +211,8 @@ def main() -> None:
             "CUDA_VISIBLE_DEVICES": str(defaults.get("cuda_visible_devices", "0")),
             "HF_ENDPOINT": str(defaults.get("hf_endpoint", "https://hf-mirror.com")),
             "LLMCBENCH_QUIET": "1",
+            "LLMCBENCH_DIRECT_PROGRESS": "1",
             "TRANSFORMERS_VERBOSITY": "error",
-            "HF_HUB_DISABLE_PROGRESS_BARS": "1",
             "DATASETS_VERBOSITY": "error",
         }
     )

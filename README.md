@@ -250,7 +250,7 @@ bash scripts/prepare_4090_models.sh --force
 bash scripts/run_edge_4090_full.sh
 ```
 
-脚本默认读取已准备好的模型配置，直接运行两模型的评测矩阵，不再先执行 optional backend resolution、数据预热或整套 preflight。终端只显示当前模型、当前指标、五个精度任务的进度条，以及每个 checkpoint 完成后的 lm-evaluation-harness 风格结果表；完整 JSON 仅写入结果文件。
+脚本默认读取已准备好的模型配置，直接运行两模型的评测矩阵，不再先执行 optional backend resolution、数据预热或整套 preflight。终端显示当前模型、当前指标、当前任务、模型加载进度条、该任务的真实 lm-eval 进度条，以及每个 checkpoint 完成后的 lm-evaluation-harness 风格结果表；完整 JSON 仅写入结果文件。
 
 
 ## 6. 单独运行某个评测工具
