@@ -152,22 +152,22 @@ def _metric_table(deployment: Dict, resource: Dict, sections: set[str], method: 
     if "deployment" in sections:
         metrics.extend(
             [
-                ("每条输出长度 (tokens/prompt)", deployment.get("max_new_tokens"), "number"),
-                ("推理速度 (tokens/s)", deployment.get("tokens_per_second"), "number"),
-                ("峰值显存 (GB)", deployment.get("deployment_memory_measured_peak_gb"), "number"),
+                ("每条输出长度", deployment.get("max_new_tokens"), "number", "tokens/prompt"),
+                ("推理速度", deployment.get("tokens_per_second"), "number", "tokens/s"),
+                ("峰值显存", deployment.get("deployment_memory_measured_peak_gb"), "number", "GB"),
             ]
         )
     if "resource" in sections:
         semantic_sparsity = 0.5 if method in {"wanda", "sparsegpt"} else 0.0
         metrics.extend(
             [
-                ("Checkpoint 存储 (GB)", resource.get("storage_gb"), "number"),
-                ("稀疏率", semantic_sparsity, "sparsity"),
-                ("FLOPs", compute.get("flops"), "text"),
-                ("MACs", compute.get("macs"), "text"),
+                ("Checkpoint 存储", resource.get("storage_gb"), "number", "GB"),
+                ("稀疏率", semantic_sparsity, "sparsity", ""),
+                ("FLOPs", compute.get("flops"), "text", ""),
+                ("MACs", compute.get("macs"), "text", ""),
             ]
         )
-    for name, value, kind in metrics:
+    for name, value, kind, unit in metrics:
         if kind == "sparsity" and isinstance(value, (int, float)):
             percent = value * 100
             rendered = "0" if percent == 0 else f"{percent:g}%"
@@ -177,6 +177,8 @@ def _metric_table(deployment: Dict, resource: Dict, sections: set[str], method: 
             rendered = "-"
         else:
             rendered = str(value)
+        if rendered != "-" and unit:
+            rendered = f"{rendered} {unit}"
         rows.append([name, rendered])
     return _render_table(["指标", "结果"], rows)
 
