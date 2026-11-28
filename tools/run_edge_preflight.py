@@ -128,6 +128,7 @@ def run_preflight(args: argparse.Namespace) -> Dict:
         ]
         env = dict(**{
             "OPTIONAL_BACKEND_DRY_RUN": "1",
+            "INSTALL_GPTQMODEL": "0",
             "REPORT_OUTPUT": str(optional_report),
         })
         print(f"[preflight] optional_backend_resolution: {' '.join(optional_cmd)}")

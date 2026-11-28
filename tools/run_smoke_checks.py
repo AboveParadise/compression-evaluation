@@ -3353,7 +3353,7 @@ def run_checks(args: argparse.Namespace) -> Dict:
                 "assert 'DEPLOYMENT_MEMORY_LIMIT_GB=\"${DEPLOYMENT_MEMORY_LIMIT_GB:-24}\"' in d; "
                 "assert '--deployment-memory-limit-gb \"${DEPLOYMENT_MEMORY_LIMIT_GB}\"' in d; "
                 "readme=Path('README.md').read_text(); "
-                "assert '## 9. 单独运行某个评测工具' in readme",
+                "assert '## 6. 单独运行某个评测工具' in readme",
             ],
         ),
         (
@@ -3404,8 +3404,8 @@ def run_checks(args: argparse.Namespace) -> Dict:
                 "run_pos=readme.rindex('bash scripts/run_edge_4090_full.sh'); "
                 "assert data_pos < model_pos < run_pos; "
                 "assert '.llmcbench/outputs/llmcbench_edge_4090/edge_4090_prepared_models.json' in readme; "
-                "assert '## 8. 运行命令' in readme; "
-                "run_section=readme[readme.index('## 8. 运行命令'):readme.index('## 9.')]; "
+                "assert '## 5. 运行命令' in readme; "
+                "run_section=readme[readme.index('## 5. 运行命令'):readme.index('## 6.')]; "
                 "assert 'CHECK_QUANT_RUNTIME=1' not in run_section and 'tee ' not in run_section; "
                 "wrapper=Path('scripts/run_edge_4090_full.sh').read_text(); "
                 "assert 'CHECK_QUANT_RUNTIME=\"${CHECK_QUANT_RUNTIME:-1}\"' in wrapper; "
@@ -3455,8 +3455,9 @@ def run_checks(args: argparse.Namespace) -> Dict:
                 "-c",
                 "from pathlib import Path; text=Path('scripts/run_edge_4090_full.sh').read_text(); "
                 "assert 'CONFIG=\"${CONFIG:-${RUNTIME_ROOT}/outputs/llmcbench_edge_4090/edge_4090_prepared_models.json}\"' in text; "
-                "assert 'CHECK_OPTIONAL_BACKEND_RESOLUTION=\"${CHECK_OPTIONAL_BACKEND_RESOLUTION:-1}\"' in text; "
-                "assert 'FAIL_ON_OPTIONAL_BACKEND_RESOLUTION=\"${FAIL_ON_OPTIONAL_BACKEND_RESOLUTION:-1}\"' in text; "
+                "assert 'DIRECT_RUN=\"${DIRECT_RUN:-1}\"' in text; "
+                "assert 'CHECK_OPTIONAL_BACKEND_RESOLUTION=\"${CHECK_OPTIONAL_BACKEND_RESOLUTION:-0}\"' in text; "
+                "assert 'FAIL_ON_OPTIONAL_BACKEND_RESOLUTION=\"${FAIL_ON_OPTIONAL_BACKEND_RESOLUTION:-0}\"' in text; "
                 "assert 'CHECK_QUANT_RUNTIME=\"${CHECK_QUANT_RUNTIME:-1}\"' in text; "
                 "assert 'FAIL_ON_QUANT_RUNTIME=\"${FAIL_ON_QUANT_RUNTIME:-1}\"' in text; "
                 "assert 'QUANT_RUNTIME_GENERATE=\"${QUANT_RUNTIME_GENERATE:-1}\"' in text",
@@ -3470,8 +3471,8 @@ def run_checks(args: argparse.Namespace) -> Dict:
                 "import re; from pathlib import Path; text=Path('README.md').read_text(); "
                 "top=[int(item) for item in re.findall(r'^## (\\d+)\\. ',text,re.M)]; "
                 "assert top==list(range(1,11)), top; "
-                "assert '## 8. 运行命令' in text; "
-                "assert '### 8.' not in text",
+                "assert '## 5. 运行命令' in text; "
+                "assert '### 5.' not in text",
             ],
         ),
         (
@@ -3670,7 +3671,7 @@ def run_checks(args: argparse.Namespace) -> Dict:
                 "assert 'RESULTS_BUNDLE_ARCHIVE' in text; "
                 "assert '--results-archive' in text; "
                 "assert 'SCORECARD_EXTRA_ARGS' in text; "
-                "assert text.index('run_target_readiness pre_matrix') < text.index('tools/run_edge_matrix.py'); "
+                "assert text.index('run_target_readiness pre_matrix') < text.index('tools/run_edge_matrix.py', text.index('run_target_readiness pre_matrix')); "
                 "assert text.index('run_target_readiness post_matrix') < text.index('tools/export_edge_results_bundle.py'); "
                 "assert '\"${PYTHON_BIN}\" - <<' in text",
             ],
@@ -4490,7 +4491,7 @@ def run_checks(args: argparse.Namespace) -> Dict:
             [
                 "bash",
                 "-c",
-                "DRY_RUN=1 RUN_PREPARE=0 RUN_METADATA_PREPARE=0 CHECK_HF_ACCESS=0 CHECK_MODEL_FORWARD=0 RUN_PREWARM=0 CHECK_OPTIONAL_BACKEND_RESOLUTION=0 CHECK_QUANT_RUNTIME=0 CONFIG=configs/edge_4090_matrix.json bash scripts/run_edge_4090_full.sh",
+                "DIRECT_RUN=0 DRY_RUN=1 RUN_PREPARE=0 RUN_METADATA_PREPARE=0 CHECK_HF_ACCESS=0 CHECK_MODEL_FORWARD=0 RUN_PREWARM=0 CHECK_OPTIONAL_BACKEND_RESOLUTION=0 CHECK_QUANT_RUNTIME=0 CONFIG=configs/edge_4090_matrix.json bash scripts/run_edge_4090_full.sh",
             ],
         ),
         (
@@ -4513,7 +4514,7 @@ def run_checks(args: argparse.Namespace) -> Dict:
                 "bash",
                 "-c",
                 "rm -rf /tmp/llmcbench_edge_4090_prepare_dryrun; "
-                "DRY_RUN=1 RUN_PREPARE=0 RUN_METADATA_PREPARE=1 CHECK_HF_ACCESS=0 CHECK_MODEL_FORWARD=0 RUN_PREWARM=0 CHECK_OPTIONAL_BACKEND_RESOLUTION=0 CHECK_QUANT_RUNTIME=0 DRY_RUN_OUTPUT_ROOT=/tmp/llmcbench_edge_4090_prepare_dryrun CONFIG=configs/edge_4090_matrix.json bash scripts/run_edge_4090_full.sh >/tmp/llmcbench_edge_4090_prepare_dryrun.log && "
+                "DIRECT_RUN=0 DRY_RUN=1 RUN_PREPARE=0 RUN_METADATA_PREPARE=1 CHECK_HF_ACCESS=0 CHECK_MODEL_FORWARD=0 RUN_PREWARM=0 CHECK_OPTIONAL_BACKEND_RESOLUTION=0 CHECK_QUANT_RUNTIME=0 DRY_RUN_OUTPUT_ROOT=/tmp/llmcbench_edge_4090_prepare_dryrun CONFIG=configs/edge_4090_matrix.json bash scripts/run_edge_4090_full.sh >/tmp/llmcbench_edge_4090_prepare_dryrun.log && "
                 "python3 - <<'PY'\n"
                 "import json\n"
                 "from pathlib import Path\n"
@@ -4539,7 +4540,7 @@ def run_checks(args: argparse.Namespace) -> Dict:
                 "bash",
                 "-c",
                 "rm -rf /tmp/llmcbench_edge_4090_precompressed_groups; "
-                "DRY_RUN=1 RUN_PRECOMPRESSED_PREPARE=1 PRECOMPRESSED_PREPARE_ONLY=1 "
+                "DIRECT_RUN=0 DRY_RUN=1 RUN_PRECOMPRESSED_PREPARE=1 PRECOMPRESSED_PREPARE_ONLY=1 "
                 "RUN_TARGET_PATH_PREPARE=0 RUN_HANDOFF_MANIFEST=0 RUN_PREWARM=0 "
                 "CHECK_HF_ACCESS=0 CHECK_MODEL_FORWARD=0 "
                 "DRY_RUN_OUTPUT_ROOT=/tmp/llmcbench_edge_4090_precompressed_groups "
@@ -4567,7 +4568,7 @@ def run_checks(args: argparse.Namespace) -> Dict:
                 "bash",
                 "-c",
                 "rm -rf /tmp/llmcbench_edge_4090_precompressed_dryrun; "
-                "DRY_RUN=1 RUN_PRECOMPRESSED_PREPARE=1 PRECOMPRESSED_MODELS=LLaMA3-8B "
+                "DIRECT_RUN=0 DRY_RUN=1 RUN_PRECOMPRESSED_PREPARE=1 PRECOMPRESSED_MODELS=LLaMA3-8B "
                 "PRECOMPRESSED_METHODS=omniquant PRECOMPRESSED_METADATA_ONLY=1 "
                 "PRECOMPRESSED_REPOS='LLaMA3-8B:omniquant=compressa-ai/Saiga-Llama-3-8B-OmniQuant' "
                 "CHECK_HF_ACCESS=0 CHECK_MODEL_FORWARD=0 RUN_PREWARM=0 CHECK_OPTIONAL_BACKEND_RESOLUTION=0 CHECK_QUANT_RUNTIME=0 "

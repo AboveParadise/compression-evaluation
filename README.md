@@ -16,12 +16,12 @@
 - [2. 标准硬件与软件环境](#2-标准硬件与软件环境)
 - [3. 仓库本地工作目录](#3-仓库本地工作目录)
 - [4. 从零开始：完整流程](#4-从零开始完整流程)
-- [5. 模型来源与压缩方式](#5-模型来源与压缩方式)
-- [6. 量化 bit 口径](#6-量化-bit-口径)
-- [7. 数据集说明](#7-数据集说明)
-- [8. 运行命令](#8-运行命令)
-- [9. 单独运行某个评测工具](#9-单独运行某个评测工具)
-- [10. 输出文件](#10-输出文件)
+- [5. 运行命令](#5-运行命令)
+- [6. 单独运行某个评测工具](#6-单独运行某个评测工具)
+- [7. 输出文件](#7-输出文件)
+- [8. 模型来源与压缩方式](#8-模型来源与压缩方式)
+- [9. 量化 bit 口径](#9-量化-bit-口径)
+- [10. 数据集说明](#10-数据集说明)
 
 ## 1. 支持范围
 
@@ -271,101 +271,16 @@ VERIFY_ONLY=1 bash scripts/prepare_4090_models.sh
 FORCE=1 bash scripts/prepare_4090_models.sh
 ```
 
-## 5. 模型来源与压缩方式
-
-### 5.1 Base 模型
-
-| 模型 | 来源 | 获取方式 |
-| --- | --- | --- |
-| LLaMA3-8B | ModelScope `LLM-Research/Meta-Llama-3-8B` | 下载 |
-| Qwen3-8B | ModelScope `Qwen/Qwen3-8B` | 下载 |
-
-下载完成后会记录来源、revision 以及关键配置文件 SHA256。
-
-### 5.2 压缩模型
-
-| 模型 | 方法 | 获取方式 | 默认配置 |
-| --- | --- | --- | --- |
-| LLaMA3-8B | Wanda | 本地压缩 | 50% 非结构化、C4 128×2048、seed 0 |
-| LLaMA3-8B | SparseGPT | 本地压缩 | 50%、完整二阶、block 128、damp 0.01 |
-| LLaMA3-8B | GPTQ | 优先下载，失败后本地压缩 | W4G128 |
-| LLaMA3-8B | AWQ | 优先下载，失败后本地压缩 | W4G128 |
-| LLaMA3-8B | SmoothQuant | 本地压缩 | W8A8 工程适配 |
-| LLaMA3-8B | OmniQuant | 本地压缩 | W4A16G128 工程适配 |
-| Qwen3-8B | Wanda | 本地压缩 | 50% 非结构化、C4 128×2048、seed 0 |
-| Qwen3-8B | SparseGPT | 本地压缩 | 50%、完整二阶、block 128、damp 0.01 |
-| Qwen3-8B | GPTQ | 优先下载，失败后本地压缩 | W4G128 |
-| Qwen3-8B | AWQ | 优先下载，失败后本地压缩 | W4G128 |
-| Qwen3-8B | SmoothQuant | 本地压缩 | W8A8 工程适配 |
-| Qwen3-8B | OmniQuant | 本地压缩 | W4A16G128 工程适配 |
-
-默认下载源已固定 revision：
-
-- LLaMA3 GPTQ：`Ksgk-fy/Meta-Llama-3-8B-4bit-GPTQ`
-- LLaMA3 AWQ：`solidrust/Meta-Llama-3-8B-hf-AWQ`
-- Qwen3 GPTQ：`kaitchup/Qwen3-8B-autoround-4bit-gptq`
-- Qwen3 AWQ：`Qwen/Qwen3-8B-AWQ`
-
-Wanda、SparseGPT 必须从当前统一 Base 生成。SmoothQuant、OmniQuant 不使用之前的 fake-quant 或错误底座公共 checkpoint，而是从同一 Base 生成可追溯工程 checkpoint。
-
-## 6. 量化 bit 口径
-
-主矩阵采用：
-
-| 方法 | 权重 bit | 激活 bit | group size |
-| --- | ---: | ---: | ---: |
-| GPTQ | 4 | 16 | 128 |
-| AWQ | 4 | 16 | 128 |
-| OmniQuant | 4 | 16 | 128 |
-| SmoothQuant | 8 | 8 | per-channel/per-token |
-
-SmoothQuant 保持标准 W8A8。把它强行改为 W4 weight-only 会变成“SmoothQuant 平滑 + 额外 INT4 权重量化器”的混合方法，不能再作为标准 SmoothQuant 报告。
-
-因此本项目保证：
-
-- GPTQ、AWQ、OmniQuant 在两个 Base 模型上统一 W4G128。
-- SmoothQuant 在两个 Base 模型上统一 W8A8。
-- 输出表同时记录真实 weight/activation bit、物理存储、显存和精度，避免把不同格式误标为相同 bit。
-- checkpoint 若为 fake quant、bit 不符或 group size 不符，模型准备脚本直接失败。
-
-## 7. 数据集说明
-
-| 评测任务 | 本地 snapshot | 评测名称 |
-| --- | --- | --- |
-| MMLU | `cais/mmlu` | `mmlu` 及 57 个 `mmlu_*` 子任务 |
-| ARC | `allenai/ai2_arc` | `arc_challenge`；同时缓存 ARC-Easy |
-| HellaSwag | `Rowan/hellaswag` | `hellaswag` |
-| PIQA | `baber/piqa` | `piqa` |
-| WinoGrande | `allenai/winogrande` | `winogrande` / `winogrande_xl` |
-
-最终精度矩阵默认任务：
-
-```text
-mmlu,arc_challenge,hellaswag,piqa,winogrande
-```
-
-MMLU 最终结果要求完整子科目覆盖，不能用单个 smoke 子任务代替。
-
-## 8. 运行命令
+## 5. 运行命令
 
 ```bash
 bash scripts/run_edge_4090_full.sh
 ```
 
-脚本将自动执行：
-
-1. 资产审计
-2. 环境和模型前向预检
-3. 数据集预热
-4. 两模型 × Dense/六方法矩阵
-5. 精度、部署和资源评测
-6. JSON/CSV 收集与一致性验证
-7. Markdown 报告和 scorecard
-8. 完成审计
-9. 结果 bundle 导出与校验
+脚本默认读取已准备好的模型配置，直接运行两模型的评测矩阵，不再先执行 optional backend resolution、数据预热或整套 preflight。每个模型会依次完成精度、部署和资源评测，最后汇总结果。
 
 
-## 9. 单独运行某个评测工具
+## 6. 单独运行某个评测工具
 
 以下示例使用已准备的 Qwen3 AWQ checkpoint。
 
@@ -380,7 +295,7 @@ export DATA_DIR="$PWD/.llmcbench/datasets"
 export CUDA_VISIBLE_DEVICES=0
 ```
 
-### 9.1 精度评测
+### 6.1 精度评测
 
 ```bash
 export TASKS=mmlu,arc_challenge,hellaswag,piqa,winogrande
@@ -388,7 +303,7 @@ export BATCH_SIZE=1
 bash scripts/run_edge_accuracy.sh
 ```
 
-### 9.2 部署能力评测
+### 6.2 部署能力评测
 
 ```bash
 export INPUT_LENGTH=2048
@@ -398,7 +313,7 @@ export REPEAT=3
 bash scripts/run_edge_deploy.sh
 ```
 
-### 9.3 推理资源评测
+### 6.3 推理资源评测
 
 ```bash
 export SEQLEN=2048
@@ -415,7 +330,7 @@ python -m edge_benchmark deploy --help
 python -m edge_benchmark resource --help
 ```
 
-## 10. 输出文件
+## 7. 输出文件
 
 默认结果目录：
 
@@ -459,3 +374,71 @@ resource.json
 summary.json
 job.log
 ```
+
+## 8. 模型来源与压缩方式
+
+### 8.1 Base 模型
+
+| 模型 | 来源 | 获取方式 |
+| --- | --- | --- |
+| LLaMA3-8B | ModelScope `LLM-Research/Meta-Llama-3-8B` | 下载 |
+| Qwen3-8B | ModelScope `Qwen/Qwen3-8B` | 下载 |
+
+下载完成后会记录来源、revision 以及关键配置文件 SHA256。
+
+### 8.2 压缩模型
+
+| 模型 | 方法 | 获取方式 | 默认配置 |
+| --- | --- | --- | --- |
+| LLaMA3-8B | Wanda | 本地压缩 | 50% 非结构化、C4 128×2048、seed 0 |
+| LLaMA3-8B | SparseGPT | 本地压缩 | 50%、完整二阶、block 128、damp 0.01 |
+| LLaMA3-8B | GPTQ | 优先下载，失败后本地压缩 | W4G128 |
+| LLaMA3-8B | AWQ | 优先下载，失败后本地压缩 | W4G128 |
+| LLaMA3-8B | SmoothQuant | 本地压缩 | W8A8 工程适配 |
+| LLaMA3-8B | OmniQuant | 本地压缩 | W4A16G128 工程适配 |
+| Qwen3-8B | Wanda | 本地压缩 | 50% 非结构化、C4 128×2048、seed 0 |
+| Qwen3-8B | SparseGPT | 本地压缩 | 50%、完整二阶、block 128、damp 0.01 |
+| Qwen3-8B | GPTQ | 固定 checkpoint 下载，不支持 AutoGPTQ 本地回退 | W4G128 |
+| Qwen3-8B | AWQ | 优先下载，失败后本地压缩 | W4G128 |
+| Qwen3-8B | SmoothQuant | 本地压缩 | W8A8 工程适配 |
+| Qwen3-8B | OmniQuant | 本地压缩 | W4A16G128 工程适配 |
+
+默认下载源已固定 revision：
+
+- LLaMA3 GPTQ：`Ksgk-fy/Meta-Llama-3-8B-4bit-GPTQ`
+- LLaMA3 AWQ：`solidrust/Meta-Llama-3-8B-hf-AWQ`
+- Qwen3 GPTQ：`kaitchup/Qwen3-8B-autoround-4bit-gptq`
+- Qwen3 AWQ：`Qwen/Qwen3-8B-AWQ`
+
+Wanda、SparseGPT 必须从当前统一 Base 生成。SmoothQuant、OmniQuant 从同一 Base 生成可追溯工程 checkpoint。
+
+## 9. 量化 bit 口径
+
+| 方法 | 权重 bit | 激活 bit | group size |
+| --- | ---: | ---: | ---: |
+| GPTQ | 4 | 16 | 128 |
+| AWQ | 4 | 16 | 128 |
+| OmniQuant | 4 | 16 | 128 |
+| SmoothQuant | 8 | 8 | per-channel/per-token |
+
+SmoothQuant 保持标准 W8A8。把它强行改为 W4 weight-only 会变成混合方法，不能再作为标准 SmoothQuant 报告。
+
+本项目保证 GPTQ、AWQ、OmniQuant 在两个 Base 模型上统一 W4G128，SmoothQuant 在两个 Base 模型上统一 W8A8。checkpoint 若为 fake quant、bit 不符或 group size 不符，模型准备脚本直接失败。
+
+## 10. 数据集说明
+
+| 评测任务 | 本地 snapshot | 评测名称 |
+| --- | --- | --- |
+| MMLU | `cais/mmlu` | `mmlu` 及 57 个 `mmlu_*` 子任务 |
+| ARC | `allenai/ai2_arc` | `arc_challenge`；同时缓存 ARC-Easy |
+| HellaSwag | `Rowan/hellaswag` | `hellaswag` |
+| PIQA | `baber/piqa` | `piqa` |
+| WinoGrande | `allenai/winogrande` | `winogrande` / `winogrande_xl` |
+
+最终精度任务为：
+
+```text
+mmlu,arc_challenge,hellaswag,piqa,winogrande
+```
+
+MMLU 最终结果要求完整子科目覆盖，不能用单个 smoke 子任务代替。
