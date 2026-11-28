@@ -52,7 +52,7 @@
 
 - `tokens/s`：每条 prompt 强制生成恰好 128 个新 token（`min_new_tokens=max_new_tokens=128`）。完成 warmup 后，用正式 `repeat` 轮生成的 token 总数除以 CUDA 同步后的生成耗时；不包含模型加载、tokenization 和 warmup。
 - 峰值显存：正式生成阶段由 PyTorch CUDA allocator 记录的 `max(max_memory_allocated, max_memory_reserved)`；包含常驻模型权重和生成时 KV cache，不包含压缩过程与模型加载瞬时峰值。
-- `FLOPs/MACs`：优先使用 calflops 对 batch 1、配置序列长度进行统计；不可用时依据模型 config 估算。`MACs = FLOPs / 2`。Wanda/SparseGPT 的 JSON 还记录按非零率折算的近似有效 FLOPs。
+- `FLOPs/MACs`：统一使用无运行期副作用的模型 config 解析公式，对 batch 1 和配置序列长度进行估算，`MACs = FLOPs / 2`。不调用会 monkey-patch PyTorch 算子的 calflops，避免污染后续 GPTQ/AWQ TorchScript 加载。Wanda/SparseGPT 的 JSON 还记录按 50% 目标稀疏率折算的近似有效 FLOPs。
 
 ## 2. 标准硬件与软件环境
 

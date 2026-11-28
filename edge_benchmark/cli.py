@@ -1258,29 +1258,12 @@ def _parameter_stats(model, sample_tensors: int) -> Dict[str, Optional[float]]:
 
 
 def _calculate_flops(model, tokenizer, seqlen: int) -> Dict[str, Optional[object]]:
-    try:
-        from calflops import calculate_flops
-    except ImportError:
-        return _analytical_flops(model, seqlen, "calflops is not installed; using analytical config estimate.")
-
-    try:
-        flops, macs, params = calculate_flops(
-            model=model,
-            input_shape=(1, seqlen),
-            transformer_tokenizer=tokenizer,
-            print_results=False,
-            print_detailed=False,
-            output_precision=2,
-        )
-        return {
-            "flops": flops,
-            "macs": macs,
-            "params": params,
-            "flops_num": _parse_human_number(flops),
-            "backend": "calflops",
-        }
-    except Exception as exc:
-        return _analytical_flops(model, seqlen, f"calflops failed; using analytical config estimate: {exc}")
+    del tokenizer
+    return _analytical_flops(
+        model,
+        seqlen,
+        "Using deterministic config-based FLOPs to avoid runtime operator monkey-patching.",
+    )
 
 
 def _analytical_flops(model, seqlen: int, warning: str) -> Dict[str, Optional[object]]:
@@ -1363,30 +1346,6 @@ def _format_human_number(value: float, suffix: str) -> str:
         if abs(value) >= scale:
             return f"{value / scale:.2f} {prefix}{suffix}"
     return f"{value:.2f} {suffix}"
-
-
-def _parse_human_number(value: object) -> Optional[float]:
-    if isinstance(value, (int, float)):
-        return float(value)
-    if not isinstance(value, str):
-        return None
-    parts = value.strip().split()
-    if not parts:
-        return None
-    try:
-        number = float(parts[0])
-    except ValueError:
-        return None
-    suffix = parts[1].lower() if len(parts) > 1 else ""
-    scales = {
-        "kflops": 1e3,
-        "mflops": 1e6,
-        "gflops": 1e9,
-        "tflops": 1e12,
-        "pflops": 1e15,
-        "flops": 1.0,
-    }
-    return number * scales.get(suffix, 1.0)
 
 
 def add_common_model_args(parser: argparse.ArgumentParser) -> None:

@@ -3641,6 +3641,17 @@ def run_checks(args: argparse.Namespace) -> Dict:
             ],
         ),
         (
+            "flops_estimation_does_not_patch_torch_ops",
+            [
+                sys.executable,
+                "-c",
+                "from pathlib import Path; text=Path('edge_benchmark/cli.py').read_text(); "
+                "start=text.index('def _calculate_flops('); end=text.index('def _analytical_flops(',start); body=text[start:end]; "
+                "assert 'calflops' not in body and 'from calflops import' not in body; "
+                "assert '_analytical_flops(' in body and 'deterministic config-based FLOPs' in body",
+            ],
+        ),
+        (
             "resource_failure_is_automatically_retryable",
             [
                 sys.executable,
