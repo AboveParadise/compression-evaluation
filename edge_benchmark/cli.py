@@ -108,6 +108,36 @@ def _model_metadata(args: argparse.Namespace) -> Dict[str, str]:
     }
 
 
+def _quiet_lm_eval_log(output_path: str) -> Path:
+    output = Path(output_path).expanduser()
+    if output.suffix == ".json":
+        output.parent.mkdir(parents=True, exist_ok=True)
+        return output.with_suffix(".subprocess.log")
+    output.mkdir(parents=True, exist_ok=True)
+    return output / "lm_eval_subprocess.log"
+
+
+def _run_lm_eval_subprocess(cmd: List[str], env: Dict[str, str], args: argparse.Namespace):
+    if os.environ.get("LLMCBENCH_QUIET") == "1":
+        log_path = _quiet_lm_eval_log(args.lm_eval_output)
+        with log_path.open("w", encoding="utf-8") as handle:
+            process = subprocess.Popen(
+                cmd,
+                env=env,
+                text=True,
+                stdout=handle,
+                stderr=subprocess.STDOUT,
+            )
+            returncode = process.wait()
+        log_tail = log_path.read_text(encoding="utf-8", errors="replace")[-8000:]
+        return returncode, log_tail, None, str(log_path)
+    if args.stream_output:
+        process = subprocess.Popen(cmd, env=env, text=True)
+        return process.wait(), None, None, None
+    proc = subprocess.run(cmd, env=env, text=True, capture_output=True, check=False)
+    return proc.returncode, proc.stdout, proc.stderr, None
+
+
 def _precompressed_paper_protocol(path_value: str, expected_protocol: str) -> Dict:
     manifest_path = Path(path_value).expanduser() / "llmcbench_compression_manifest.json"
     status = {
@@ -297,19 +327,14 @@ def run_accuracy(args: argparse.Namespace) -> None:
         elapsed = time.time() - started_at
         accuracy_backend = "lm_eval_inprocess_adapted_dequantized_model"
     else:
-        proc = subprocess.run(
-            cmd,
-            env=env,
-            text=True,
-            capture_output=not args.stream_output,
-            check=False,
-        )
+        returncode, child_stdout, child_stderr, child_log = _run_lm_eval_subprocess(cmd, env, args)
         elapsed = time.time() - started_at
-        if proc.returncode != 0:
+        if returncode != 0:
             subprocess_error = {
-                "returncode": proc.returncode,
-                "stdout": proc.stdout,
-                "stderr": proc.stderr,
+                "returncode": returncode,
+                "stdout_tail": child_stdout,
+                "stderr_tail": child_stderr,
+                "log": child_log,
             }
             try:
                 started_at = time.time()
@@ -317,15 +342,15 @@ def run_accuracy(args: argparse.Namespace) -> None:
                 elapsed = time.time() - started_at
                 accuracy_backend = "lm_eval_inprocess_preloaded_model"
             except Exception as fallback_exc:
-                if proc.stdout:
-                    sys.stderr.write(proc.stdout)
-                if proc.stderr:
-                    sys.stderr.write(proc.stderr)
+                if child_stdout and os.environ.get("LLMCBENCH_QUIET") != "1":
+                    sys.stderr.write(child_stdout)
+                if child_stderr and os.environ.get("LLMCBENCH_QUIET") != "1":
+                    sys.stderr.write(child_stderr)
                 sys.stderr.write(
                     "In-process lm-eval fallback failed: "
                     f"{type(fallback_exc).__name__}: {fallback_exc}\n"
                 )
-                raise SystemExit(proc.returncode)
+                raise SystemExit(returncode)
         else:
             results = _load_lm_eval_results(args.lm_eval_output)
 

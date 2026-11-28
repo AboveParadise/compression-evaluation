@@ -3577,6 +3577,17 @@ def run_checks(args: argparse.Namespace) -> Dict:
             ],
         ),
         (
+            "quiet_lm_eval_subprocess_writes_log_without_pipe",
+            [
+                sys.executable,
+                "-c",
+                "import argparse,os,sys,tempfile; from pathlib import Path; from edge_benchmark.cli import _run_lm_eval_subprocess; "
+                "root=Path(tempfile.mkdtemp(prefix='llmcbench-lm-eval-log-')); args=argparse.Namespace(lm_eval_output=str(root/'raw'),stream_output=False); "
+                "os.environ['LLMCBENCH_QUIET']='1'; code,out,err,log=_run_lm_eval_subprocess([sys.executable,'-c','print(123)'],os.environ.copy(),args); "
+                "assert code==0 and out.strip()=='123' and err is None; assert Path(log).read_text().strip()=='123'",
+            ],
+        ),
+        (
             "full_4090_final_audit_assert",
             [
                 sys.executable,
