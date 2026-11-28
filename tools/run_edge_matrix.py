@@ -1,11 +1,13 @@
 import argparse
+import contextlib
+import gc
 import json
 import os
 import re
-import shlex
 import subprocess
 import sys
 import time
+import traceback
 from pathlib import Path
 from typing import Dict, Iterable, List
 
@@ -245,44 +247,92 @@ def _missing_pipeline_artifacts(output_root: Path) -> List[str]:
     return missing
 
 
-def _run_logged(cmd: List[str], env: Dict[str, str], log_path: Path) -> int:
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    shell_cmd = " ".join(shlex.quote(part) for part in cmd)
-    with log_path.open("w", encoding="utf-8") as handle:
-        handle.write(f"$ {shell_cmd}\n")
-        handle.flush()
-        proc = subprocess.Popen(
-            cmd,
-            env=env,
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            bufsize=1,
-        )
-        assert proc.stdout is not None
-        buffer = ""
-        while True:
-            character = proc.stdout.read(1)
-            if character == "":
-                break
-            handle.write(character)
-            handle.flush()
+class _ProgressLog:
+    def __init__(self, handle, terminal) -> None:
+        self.handle = handle
+        self.terminal = terminal
+        self.buffer = ""
+        self.encoding = "utf-8"
+
+    def write(self, text: str) -> int:
+        self.handle.write(text)
+        self.handle.flush()
+        for character in text:
             if character in {"\r", "\n"}:
-                _print_runtime_record(buffer)
-                buffer = ""
+                _print_runtime_record(self.buffer, self.terminal)
+                self.buffer = ""
             else:
-                buffer += character
-        if buffer:
-            _print_runtime_record(buffer)
-        return proc.wait()
+                self.buffer += character
+        return len(text)
+
+    def flush(self) -> None:
+        self.handle.flush()
+        self.terminal.flush()
+
+    def isatty(self) -> bool:
+        return True
+
+    def finish(self) -> None:
+        if self.buffer:
+            _print_runtime_record(self.buffer, self.terminal)
+            self.buffer = ""
+        self.flush()
 
 
-def _print_runtime_record(record: str) -> None:
+def _run_with_progress_output(env: Dict[str, str], log_path: Path, label: str, callback) -> int:
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    previous = {key: os.environ.get(key) for key in env}
+    with log_path.open("w", encoding="utf-8") as handle:
+        handle.write(f"$ in-process {label}\n")
+        writer = _ProgressLog(handle, sys.stdout)
+        try:
+            os.environ.update(env)
+            with contextlib.redirect_stdout(writer), contextlib.redirect_stderr(writer):
+                callback()
+            return 0
+        except KeyboardInterrupt:
+            raise
+        except SystemExit as exc:
+            return int(exc.code) if isinstance(exc.code, int) else 1
+        except Exception:
+            traceback.print_exc(file=writer)
+            return 1
+        finally:
+            writer.finish()
+            gc.collect()
+            try:
+                import torch
+
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+            except ImportError:
+                pass
+            for key, old_value in previous.items():
+                if old_value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = old_value
+
+
+def _run_pipeline_in_process(env: Dict[str, str], log_path: Path) -> int:
+    def run() -> None:
+        from edge_benchmark.cli import build_parser as build_edge_parser
+        from tools.run_edge_pipeline import build_args as build_pipeline_args
+
+        pipeline_args = build_edge_parser().parse_args(build_pipeline_args())
+        pipeline_args.func(pipeline_args)
+
+    return _run_with_progress_output(env, log_path, "edge_benchmark pipeline", run)
+
+
+def _print_runtime_record(record: str, terminal=None) -> None:
+    terminal = terminal or sys.stdout
     clean = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", record).strip()
     if not clean:
         return
     if clean.startswith("LLMCBENCH_PROGRESS\t"):
-        print(clean.split("\t", 1)[1], flush=True)
+        terminal.write(clean.split("\t", 1)[1] + "\n")
+        terminal.flush()
         return
     if clean.startswith("LLMCBENCH_TQDM\t"):
         clean = clean.split("\t", 1)[1]
@@ -299,7 +349,8 @@ def _print_runtime_record(record: str) -> None:
     ):
         return
     end = "\n" if "100%|" in clean else "\r"
-    print(clean, end=end, flush=True)
+    terminal.write(clean + end)
+    terminal.flush()
 
 
 def _git_value(args: List[str]) -> str:
@@ -684,10 +735,9 @@ def run_matrix(args: argparse.Namespace) -> None:
                     continue
                 external_command = command
                 env["EXTERNAL_COMMAND"] = command
-            cmd = [env.get("PYTHON_BIN", sys.executable), "tools/run_edge_pipeline.py"]
             print(f"正在评测模型：{model['name']}（{method}）", flush=True)
             started_at = time.time()
-            returncode = _run_logged(cmd, env, log_path)
+            returncode = _run_pipeline_in_process(env, log_path)
             elapsed = time.time() - started_at
             log_tail = _tail_text(log_path)
             if returncode == 0 and summary_path.exists():

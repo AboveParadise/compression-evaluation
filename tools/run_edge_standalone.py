@@ -6,7 +6,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import subprocess
 import sys
 from pathlib import Path
 from typing import Dict, List
@@ -15,7 +14,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from edge_benchmark.console_report import print_job_result_tables
-from tools.run_edge_matrix import _job_defaults, _precompressed_path
+from tools.run_edge_matrix import _job_defaults, _precompressed_path, _run_with_progress_output
 
 
 RUNTIME_ROOT = Path(os.environ.get("LLMCBENCH_ROOT", PROJECT_ROOT / ".llmcbench")).expanduser()
@@ -48,9 +47,6 @@ def _checkpoint(config: Dict, model: Dict, method: str) -> str:
 
 def _base_args(section: str, model: Dict, method: str, checkpoint: str, defaults: Dict, output: Path) -> List[str]:
     args = [
-        sys.executable,
-        "-m",
-        "edge_benchmark",
         section,
         "--model-path",
         checkpoint,
@@ -91,6 +87,7 @@ def _command(section: str, model: Dict, method: str, checkpoint: str, defaults: 
                 str(defaults.get("batch_size", 1)),
                 "--lm-eval-output",
                 str(output_root / "lm_eval_raw"),
+                "--split-tasks",
             ]
         )
         _append(args, "--num-fewshot", defaults.get("num_fewshot"))
@@ -138,55 +135,6 @@ def _command(section: str, model: Dict, method: str, checkpoint: str, defaults: 
     return args
 
 
-def _replace_argument(command: List[str], flag: str, value: str) -> None:
-    command[command.index(flag) + 1] = value
-
-
-def _current_task(task: str) -> None:
-    display = {
-        "mmlu": "MMLU",
-        "arc_challenge": "ARC-Challenge",
-        "hellaswag": "HellaSwag",
-        "piqa": "PIQA",
-        "winogrande": "WinoGrande",
-    }.get(task, task)
-    print(f"正在评测任务：{display}", flush=True)
-
-
-def _run_accuracy_tasks(command: List[str], output_root: Path, defaults: Dict, env: Dict[str, str]) -> None:
-    tasks = [item.strip() for item in str(defaults.get("tasks", "")).split(",") if item.strip()]
-    merged: Dict = {}
-    results: Dict = {}
-    task_outputs: Dict[str, str] = {}
-    for task in tasks:
-        _current_task(task)
-        task_command = list(command)
-        output = output_root / "accuracy_tasks" / f"{task}.json"
-        raw_output = output_root / "lm_eval_raw" / task
-        _replace_argument(task_command, "--tasks", task)
-        _replace_argument(task_command, "--output", str(output))
-        _replace_argument(task_command, "--lm-eval-output", str(raw_output))
-        subprocess.run(task_command, cwd=PROJECT_ROOT, env=env, check=True)
-        payload = json.loads(output.read_text(encoding="utf-8"))
-        if not merged:
-            merged = dict(payload)
-        results.update(payload.get("results", {}))
-        task_outputs[task] = str(output)
-    merged.update(
-        {
-            "tasks": tasks,
-            "split_accuracy_tasks": True,
-            "results": results,
-            "task_outputs": task_outputs,
-            "failed_tasks": {},
-        }
-    )
-    (output_root / "accuracy.json").write_text(
-        json.dumps(merged, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("section", choices=tuple(SECTION_LABELS))
@@ -211,7 +159,6 @@ def main() -> None:
             "CUDA_VISIBLE_DEVICES": str(defaults.get("cuda_visible_devices", "0")),
             "HF_ENDPOINT": str(defaults.get("hf_endpoint", "https://hf-mirror.com")),
             "LLMCBENCH_QUIET": "1",
-            "LLMCBENCH_DIRECT_PROGRESS": "1",
             "TRANSFORMERS_VERBOSITY": "error",
             "DATASETS_VERBOSITY": "error",
         }
@@ -219,10 +166,17 @@ def main() -> None:
     print(f"正在评测模型：{args.model}（{args.method}）", flush=True)
     print(f"正在评测指标：{SECTION_LABELS[args.section]}", flush=True)
     command = _command(args.section, model, args.method, checkpoint, defaults, output_root)
-    if args.section == "accuracy":
-        _run_accuracy_tasks(command, output_root, defaults, env)
-    else:
-        subprocess.run(command, cwd=PROJECT_ROOT, env=env, check=True)
+    from edge_benchmark.cli import build_parser as build_edge_parser
+
+    benchmark_args = build_edge_parser().parse_args(command)
+    returncode = _run_with_progress_output(
+        env,
+        output_root / "job.log",
+        f"edge_benchmark {args.section}",
+        lambda: benchmark_args.func(benchmark_args),
+    )
+    if returncode != 0:
+        raise SystemExit(returncode)
     report_section = "deployment" if args.section == "deploy" else args.section
     print_job_result_tables(output_root, args.model, args.method, (report_section,))
 

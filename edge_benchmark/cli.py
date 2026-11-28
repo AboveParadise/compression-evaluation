@@ -1,4 +1,5 @@
 import argparse
+import gc
 import importlib
 import inspect
 import platform
@@ -80,48 +81,6 @@ def _print_current_task(task: str) -> None:
     _print_progress(f"正在评测任务：{display_name}")
 
 
-def _visible_tqdm_line(text: str) -> bool:
-    return any(
-        marker in text
-        for marker in (
-            "Loading checkpoint shards",
-            "Loading safetensors checkpoint shards",
-            "Loading weights",
-            "Running loglikelihood requests",
-            "Running generate_until requests",
-            "Checking cached requests",
-        )
-    )
-
-
-def _stream_lm_eval_output(process: subprocess.Popen, handle) -> None:
-    assert process.stdout is not None
-    buffer = ""
-    while True:
-        character = process.stdout.read(1)
-        if character == "":
-            break
-        handle.write(character)
-        handle.flush()
-        if character in {"\r", "\n"}:
-            clean = buffer.strip()
-            if clean and _visible_tqdm_line(clean):
-                if os.environ.get("LLMCBENCH_DIRECT_PROGRESS") == "1":
-                    end = "\n" if "100%|" in clean else "\r"
-                    print(clean, end=end, flush=True)
-                else:
-                    print(f"LLMCBENCH_TQDM\t{clean}", flush=True)
-            buffer = ""
-        else:
-            buffer += character
-    clean = buffer.strip()
-    if clean and _visible_tqdm_line(clean):
-        if os.environ.get("LLMCBENCH_DIRECT_PROGRESS") == "1":
-            print(clean, flush=True)
-        else:
-            print(f"LLMCBENCH_TQDM\t{clean}", flush=True)
-
-
 def _configure_hf_cache(cache_dir: Optional[str], data_dir: Optional[str]) -> Dict[str, str]:
     from .dataset_compat import configure_local_dataset_environment
 
@@ -145,38 +104,6 @@ def _model_metadata(args: argparse.Namespace) -> Dict[str, str]:
         "base_model_attestation_path": args.base_model_attestation_path or None,
         "compression_method": args.compression_method,
     }
-
-
-def _quiet_lm_eval_log(output_path: str) -> Path:
-    output = Path(output_path).expanduser()
-    if output.suffix == ".json":
-        output.parent.mkdir(parents=True, exist_ok=True)
-        return output.with_suffix(".subprocess.log")
-    output.mkdir(parents=True, exist_ok=True)
-    return output / "lm_eval_subprocess.log"
-
-
-def _run_lm_eval_subprocess(cmd: List[str], env: Dict[str, str], args: argparse.Namespace):
-    if os.environ.get("LLMCBENCH_QUIET") == "1":
-        log_path = _quiet_lm_eval_log(args.lm_eval_output)
-        with log_path.open("w", encoding="utf-8") as handle:
-            process = subprocess.Popen(
-                cmd,
-                env=env,
-                text=True,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                bufsize=1,
-            )
-            _stream_lm_eval_output(process, handle)
-            returncode = process.wait()
-        log_tail = log_path.read_text(encoding="utf-8", errors="replace")[-8000:]
-        return returncode, log_tail, None, str(log_path)
-    if args.stream_output:
-        process = subprocess.Popen(cmd, env=env, text=True)
-        return process.wait(), None, None, None
-    proc = subprocess.run(cmd, env=env, text=True, capture_output=True, check=False)
-    return proc.returncode, proc.stdout, proc.stderr, None
 
 
 def _precompressed_paper_protocol(path_value: str, expected_protocol: str) -> Dict:
@@ -303,47 +230,15 @@ def run_compress(args: argparse.Namespace) -> None:
 def run_accuracy(args: argparse.Namespace) -> None:
     _apply_cuda_default_max_memory(args)
     _check_gpu_memory_budget(args)
+    if getattr(args, "split_tasks", False):
+        if not args.output:
+            raise RuntimeError("--split-tasks requires --output")
+        _run_split_accuracy(args, args.model_path, Path(args.output).expanduser().parent)
+        return
     if args.hf_endpoint:
         os.environ["HF_ENDPOINT"] = args.hf_endpoint
     tasks = _split_csv(args.tasks) if args.tasks else list(DEFAULT_ACCURACY_TASKS)
     lm_eval_dtype = _lm_eval_dtype(args.dtype)
-    adapted_checkpoint = is_adapted_quantization_checkpoint(args.model_path)
-    model_args = [
-        f"pretrained={args.model_path}",
-        "trust_remote_code=True",
-        f"dtype={lm_eval_dtype}",
-    ]
-    if args.revision:
-        model_args.append(f"revision={args.revision}")
-    if args.cache_dir:
-        model_args.append(f"cache_dir={Path(args.cache_dir).expanduser()}")
-    if args.max_memory:
-        model_args.extend(_lm_eval_memory_args(args.max_memory))
-    if args.attn_implementation:
-        model_args.append(f"attn_implementation={args.attn_implementation}")
-
-    cmd = [
-        sys.executable,
-        "-m",
-        "edge_benchmark.lm_eval_compat",
-        "--model",
-        "hf",
-        "--model_args",
-        ",".join(model_args),
-        "--tasks",
-        ",".join(tasks),
-        "--batch_size",
-        args.batch_size,
-        "--output_path",
-        args.lm_eval_output,
-    ]
-    if args.device:
-        cmd.extend(["--device", args.device])
-    if args.num_fewshot is not None:
-        cmd.extend(["--num_fewshot", str(args.num_fewshot)])
-    if args.limit is not None:
-        cmd.extend(["--limit", str(args.limit)])
-
     _ensure_parent(args.lm_eval_output)
     env = _configure_hf_cache(args.cache_dir, args.data_dir)
     if args.hf_endpoint:
@@ -361,39 +256,10 @@ def run_accuracy(args: argparse.Namespace) -> None:
             os.environ[name] = env[name]
 
     started_at = time.time()
-    accuracy_backend = "lm_eval_subprocess"
+    results = _run_lm_eval_inprocess(args, tasks)
+    elapsed = time.time() - started_at
+    accuracy_backend = "lm_eval_inprocess"
     subprocess_error = None
-    if adapted_checkpoint:
-        results = _run_lm_eval_inprocess(args, tasks)
-        elapsed = time.time() - started_at
-        accuracy_backend = "lm_eval_inprocess_adapted_dequantized_model"
-    else:
-        returncode, child_stdout, child_stderr, child_log = _run_lm_eval_subprocess(cmd, env, args)
-        elapsed = time.time() - started_at
-        if returncode != 0:
-            subprocess_error = {
-                "returncode": returncode,
-                "stdout_tail": child_stdout,
-                "stderr_tail": child_stderr,
-                "log": child_log,
-            }
-            try:
-                started_at = time.time()
-                results = _run_lm_eval_inprocess(args, tasks)
-                elapsed = time.time() - started_at
-                accuracy_backend = "lm_eval_inprocess_preloaded_model"
-            except Exception as fallback_exc:
-                if child_stdout and os.environ.get("LLMCBENCH_QUIET") != "1":
-                    sys.stderr.write(child_stdout)
-                if child_stderr and os.environ.get("LLMCBENCH_QUIET") != "1":
-                    sys.stderr.write(child_stderr)
-                sys.stderr.write(
-                    "In-process lm-eval fallback failed: "
-                    f"{type(fallback_exc).__name__}: {fallback_exc}\n"
-                )
-                raise SystemExit(returncode)
-        else:
-            results = _load_lm_eval_results(args.lm_eval_output)
 
     payload = {
         "benchmark": "edge_accuracy",
@@ -419,16 +285,15 @@ def run_accuracy(args: argparse.Namespace) -> None:
     _write_json(payload, args.output)
 
 
-def _run_lm_eval_inprocess(args: argparse.Namespace, tasks: List[str]) -> Dict:
+def _build_lm_eval_hflm(args: argparse.Namespace):
+    from lm_eval.models.huggingface import HFLM
+
     from .dataset_compat import apply_local_dataset_snapshot_patch
 
     apply_local_dataset_snapshot_patch()
-    from lm_eval import evaluator
-    from lm_eval.models.huggingface import HFLM
-
     tokenizer = _load_tokenizer(args.model_path, args.cache_dir, args.revision)
     model = _load_model(args)
-    hflm = HFLM(
+    return HFLM(
         pretrained=model,
         tokenizer=tokenizer,
         batch_size=args.batch_size,
@@ -436,6 +301,11 @@ def _run_lm_eval_inprocess(args: argparse.Namespace, tasks: List[str]) -> Dict:
         dtype=_lm_eval_dtype(args.dtype),
         trust_remote_code=True,
     )
+
+
+def _run_lm_eval_with_model(args: argparse.Namespace, hflm, tasks: List[str]) -> Dict:
+    from lm_eval import evaluator
+
     raw = evaluator.simple_evaluate(
         model=hflm,
         tasks=tasks,
@@ -452,6 +322,11 @@ def _run_lm_eval_inprocess(args: argparse.Namespace, tasks: List[str]) -> Dict:
         encoding="utf-8",
     )
     return raw
+
+
+def _run_lm_eval_inprocess(args: argparse.Namespace, tasks: List[str]) -> Dict:
+    hflm = _build_lm_eval_hflm(args)
+    return _run_lm_eval_with_model(args, hflm, tasks)
 
 
 def _json_default(value):
@@ -726,6 +601,7 @@ def run_pipeline(args: argparse.Namespace) -> None:
 
 def _run_split_accuracy(args: argparse.Namespace, model_path: str, output_root: Path) -> str:
     tasks = _split_csv(args.tasks) if args.tasks else list(DEFAULT_ACCURACY_TASKS)
+    continue_on_error = bool(getattr(args, "continue_on_accuracy_error", False))
     merged = {
         "benchmark": "edge_accuracy",
         **_model_metadata(args),
@@ -740,46 +616,97 @@ def _run_split_accuracy(args: argparse.Namespace, model_path: str, output_root: 
         "max_memory": args.max_memory,
         "attn_implementation": args.attn_implementation or None,
         "split_accuracy_tasks": True,
-        "continue_on_accuracy_error": args.continue_on_accuracy_error,
+        "continue_on_accuracy_error": continue_on_error,
         "results": {},
         "task_outputs": {},
         "failed_tasks": {},
     }
+
+    existing_payloads = {}
     for task in tasks:
-        _print_current_task(task)
-        task_args = argparse.Namespace(**vars(args))
-        task_args.model_path = model_path
-        task_args.tasks = [task]
-        task_args.output = str(output_root / "accuracy_tasks" / f"{task}.json")
-        task_args.lm_eval_output = str(output_root / "lm_eval_raw" / task)
-        task_output = Path(task_args.output)
-        task_payload = None
+        task_output = output_root / "accuracy_tasks" / f"{task}.json"
         if task_output.is_file():
             try:
                 candidate = json.loads(task_output.read_text(encoding="utf-8"))
                 if isinstance(candidate.get("results"), dict) and candidate["results"]:
-                    task_payload = candidate
+                    existing_payloads[task] = candidate
             except (OSError, ValueError, TypeError):
-                task_payload = None
+                pass
+
+    shared_args = argparse.Namespace(**vars(args))
+    shared_args.model_path = model_path
+    env = _configure_hf_cache(shared_args.cache_dir, shared_args.data_dir)
+    if shared_args.hf_endpoint:
+        env["HF_ENDPOINT"] = shared_args.hf_endpoint
+    for name in (
+        "HF_HOME",
+        "TRANSFORMERS_CACHE",
+        "HUGGINGFACE_HUB_CACHE",
+        "HF_DATASETS_CACHE",
+        "LLMCBENCH_DATASET_SNAPSHOT_ROOT",
+        "HF_DATASETS_OFFLINE",
+        "HF_HUB_OFFLINE",
+    ):
+        if name in env:
+            os.environ[name] = env[name]
+
+    pending = [task for task in tasks if task not in existing_payloads]
+    hflm = _build_lm_eval_hflm(shared_args) if pending else None
+    for task in tasks:
+        task_output = output_root / "accuracy_tasks" / f"{task}.json"
+        raw_output = output_root / "lm_eval_raw" / task
+        task_payload = existing_payloads.get(task)
         try:
             if task_payload is None:
-                run_accuracy(task_args)
-                task_payload = json.loads(task_output.read_text(encoding="utf-8"))
+                _print_current_task(task)
+                task_started = time.time()
+                task_args = argparse.Namespace(**vars(shared_args))
+                task_args.tasks = [task]
+                task_args.output = str(task_output)
+                task_args.lm_eval_output = str(raw_output)
+                raw = _run_lm_eval_with_model(task_args, hflm, [task])
+                task_payload = {
+                    "benchmark": "edge_accuracy",
+                    **_model_metadata(task_args),
+                    "runtime": _runtime_metadata(),
+                    "tasks": [task],
+                    "dtype": task_args.dtype,
+                    "lm_eval_dtype": _lm_eval_dtype(task_args.dtype),
+                    "batch_size": task_args.batch_size,
+                    "num_fewshot": task_args.num_fewshot,
+                    "limit": task_args.limit,
+                    "device": task_args.device,
+                    "data_dir": str(Path(task_args.data_dir).expanduser()) if task_args.data_dir else None,
+                    "hf_datasets_cache": env.get("HF_DATASETS_CACHE"),
+                    "max_memory": task_args.max_memory,
+                    "attn_implementation": task_args.attn_implementation or None,
+                    "elapsed_seconds": time.time() - task_started,
+                    "lm_eval_output": str(raw_output),
+                    "accuracy_backend": "lm_eval_inprocess_shared_model",
+                    "subprocess_error": None,
+                    "results": _extract_accuracy_results(raw),
+                }
+                _write_json(task_payload, str(task_output))
             merged["results"].update(task_payload.get("results", {}))
-            merged["task_outputs"][task] = task_args.output
+            merged["task_outputs"][task] = str(task_output)
         except (Exception, SystemExit) as exc:
             merged["failed_tasks"][task] = {
                 "error": str(exc),
-                "output": task_args.output,
-                "lm_eval_output": task_args.lm_eval_output,
+                "output": str(task_output),
+                "lm_eval_output": str(raw_output),
             }
-            if not args.continue_on_accuracy_error:
+            if not continue_on_error:
                 output = output_root / "accuracy.json"
                 _write_json(merged, str(output))
                 raise
+    if hflm is not None:
+        del hflm
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
     output = output_root / "accuracy.json"
     _write_json(merged, str(output))
-    if merged["failed_tasks"] and not args.continue_on_accuracy_error:
+    if merged["failed_tasks"] and not continue_on_error:
         raise RuntimeError(f"Split accuracy failed tasks: {sorted(merged['failed_tasks'])}")
     return str(output)
 
@@ -1569,6 +1496,8 @@ def build_parser() -> argparse.ArgumentParser:
     accuracy.add_argument("--limit", type=float, default=None, help="Optional lm-eval sample limit for smoke tests.")
     accuracy.add_argument("--lm-eval-output", default="outputs/lm_eval", help="Raw lm-eval output path.")
     accuracy.add_argument("--stream-output", action="store_true", help="Stream lm-eval output instead of capturing it.")
+    accuracy.add_argument("--split-tasks", action="store_true", help="Load the model once, then evaluate tasks sequentially.")
+    accuracy.add_argument("--continue-on-accuracy-error", action="store_true")
     accuracy.set_defaults(func=run_accuracy)
 
     deploy = subparsers.add_parser("deploy", help="Measure inference memory and generation speed.")
