@@ -65,14 +65,15 @@ def _write_json(payload: Dict, output: Optional[str]) -> None:
 
 
 def _configure_hf_cache(cache_dir: Optional[str], data_dir: Optional[str]) -> Dict[str, str]:
+    from .dataset_compat import configure_local_dataset_environment
+
     env = os.environ.copy()
     if cache_dir:
         cache = str(Path(cache_dir).expanduser())
-        env.setdefault("HF_HOME", cache)
-        env.setdefault("TRANSFORMERS_CACHE", str(Path(cache) / "transformers"))
-        env.setdefault("HUGGINGFACE_HUB_CACHE", str(Path(cache) / "hub"))
-    if data_dir:
-        env.setdefault("HF_DATASETS_CACHE", str(Path(data_dir).expanduser()))
+        env["HF_HOME"] = cache
+        env["TRANSFORMERS_CACHE"] = str(Path(cache) / "transformers")
+        env["HUGGINGFACE_HUB_CACHE"] = str(Path(cache) / "hub")
+    configure_local_dataset_environment(env, data_dir)
     return env
 
 
@@ -257,6 +258,17 @@ def run_accuracy(args: argparse.Namespace) -> None:
     env = _configure_hf_cache(args.cache_dir, args.data_dir)
     if args.hf_endpoint:
         env["HF_ENDPOINT"] = args.hf_endpoint
+    for name in (
+        "HF_HOME",
+        "TRANSFORMERS_CACHE",
+        "HUGGINGFACE_HUB_CACHE",
+        "HF_DATASETS_CACHE",
+        "LLMCBENCH_DATASET_SNAPSHOT_ROOT",
+        "HF_DATASETS_OFFLINE",
+        "HF_HUB_OFFLINE",
+    ):
+        if name in env:
+            os.environ[name] = env[name]
 
     started_at = time.time()
     accuracy_backend = "lm_eval_subprocess"
@@ -323,6 +335,9 @@ def run_accuracy(args: argparse.Namespace) -> None:
 
 
 def _run_lm_eval_inprocess(args: argparse.Namespace, tasks: List[str]) -> Dict:
+    from .dataset_compat import apply_local_dataset_snapshot_patch
+
+    apply_local_dataset_snapshot_patch()
     from lm_eval import evaluator
     from lm_eval.models.huggingface import HFLM
 

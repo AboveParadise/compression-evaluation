@@ -227,7 +227,17 @@ def _pipeline_artifacts(output_root: Path) -> List[Path]:
 
 
 def _missing_pipeline_artifacts(output_root: Path) -> List[str]:
-    return [str(path) for path in _pipeline_artifacts(output_root) if not path.exists()]
+    missing = [str(path) for path in _pipeline_artifacts(output_root) if not path.exists()]
+    accuracy_path = output_root / "accuracy.json"
+    if accuracy_path.is_file():
+        try:
+            accuracy = json.loads(accuracy_path.read_text(encoding="utf-8"))
+            failed_tasks = accuracy.get("failed_tasks") or {}
+            if isinstance(failed_tasks, dict) and failed_tasks:
+                missing.append("accuracy_failed_tasks:" + ",".join(sorted(failed_tasks)))
+        except (OSError, ValueError, TypeError):
+            missing.append(f"invalid_accuracy_json:{accuracy_path}")
+    return missing
 
 
 def _run_logged(cmd: List[str], env: Dict[str, str], log_path: Path) -> int:
@@ -564,33 +574,43 @@ def run_matrix(args: argparse.Namespace) -> None:
             if summary_path.exists() and not args.force:
                 missing_existing = _missing_pipeline_artifacts(output_root)
                 if missing_existing:
-                    failure = {
-                        "model": model["name"],
-                        "method": method,
-                        "reason": "incomplete_existing",
-                        "summary": str(summary_path),
-                        "log": str(log_path) if log_path.exists() else None,
-                        "missing_artifacts": missing_existing,
-                    }
-                    failed.append(failure)
-                    job_records.append({**failure, "status": "failed"})
-                    print(f"[fail] {model['name']} {method}: existing output is incomplete")
-                    if args.stop_on_error:
-                        break
+                    retry_failed_accuracy = all(
+                        item.startswith("accuracy_failed_tasks:") for item in missing_existing
+                    )
+                    if retry_failed_accuracy:
+                        print(
+                            f"[retry] {model['name']} {method}: "
+                            f"{'; '.join(missing_existing)}"
+                        )
+                    else:
+                        failure = {
+                            "model": model["name"],
+                            "method": method,
+                            "reason": "incomplete_existing",
+                            "summary": str(summary_path),
+                            "log": str(log_path) if log_path.exists() else None,
+                            "missing_artifacts": missing_existing,
+                        }
+                        failed.append(failure)
+                        job_records.append({**failure, "status": "failed"})
+                        print(f"[fail] {model['name']} {method}: existing output is incomplete")
+                        if args.stop_on_error:
+                            break
+                        continue
+                else:
+                    skipped.append(str(summary_path))
+                    job_records.append(
+                        {
+                            "model": model["name"],
+                            "method": method,
+                            "status": "skipped_existing",
+                            "summary": str(summary_path),
+                            "log": str(log_path) if log_path.exists() else None,
+                            "job_overrides": job_defaults,
+                        }
+                    )
+                    print(f"[skip] {model['name']} {method}: {summary_path} exists")
                     continue
-                skipped.append(str(summary_path))
-                job_records.append(
-                    {
-                        "model": model["name"],
-                        "method": method,
-                        "status": "skipped_existing",
-                        "summary": str(summary_path),
-                        "log": str(log_path) if log_path.exists() else None,
-                        "job_overrides": job_defaults,
-                    }
-                )
-                print(f"[skip] {model['name']} {method}: {summary_path} exists")
-                continue
             precompressed_path = _precompressed_path(config, model["name"], method)
             env = _build_env(job_defaults, model, method, output_root, precompressed_path)
             if args.force:

@@ -3519,6 +3519,24 @@ def run_checks(args: argparse.Namespace) -> Dict:
             ],
         ),
         (
+            "lm_eval_uses_prepared_local_dataset_snapshots",
+            [
+                sys.executable,
+                "-c",
+                "import os,tempfile; from pathlib import Path; import datasets; "
+                "from edge_benchmark.dataset_compat import apply_local_dataset_snapshot_patch,configure_local_dataset_environment; "
+                "root=Path(tempfile.mkdtemp(prefix='llmcbench-local-datasets-')); snapshots=root/'snapshots'; "
+                "[(snapshots/name).mkdir(parents=True) for name in ('cais--mmlu','allenai--ai2_arc','Rowan--hellaswag','baber--piqa','allenai--winogrande')]; "
+                "env={'HF_DATASETS_CACHE':'/wrong'}; configured=configure_local_dataset_environment(env,str(root)); "
+                "assert configured==snapshots.resolve(); assert env['HF_DATASETS_CACHE']==str(root.resolve()); "
+                "assert env['HF_DATASETS_OFFLINE']=='1' and env['HF_HUB_OFFLINE']=='1'; os.environ.update(env); "
+                "calls=[]; datasets.load_dataset=lambda *args,**kwargs: calls.append((args,kwargs)); "
+                "mapped=apply_local_dataset_snapshot_patch(); "
+                "datasets.load_dataset('cais/mmlu','abstract_algebra'); datasets.load_dataset(path='hellaswag'); datasets.load_dataset('winogrande','winogrande_xl'); "
+                "assert calls[0][0][0]==mapped['cais/mmlu']; assert calls[1][1]['path']==mapped['hellaswag']; assert calls[2][0][0]==mapped['winogrande']",
+            ],
+        ),
+        (
             "install_4090_environment_dry_run",
             ["bash", "-c", "DRY_RUN=1 bash scripts/install_4090_environment.sh"],
         ),
@@ -3571,6 +3589,18 @@ def run_checks(args: argparse.Namespace) -> Dict:
                 "assert 'args.require_runtime_cpu_count_min' in text; "
                 "assert '--require-runtime-system-memory-min-gb' in text; "
                 "assert 'args.require_runtime_system_memory_min_gb' in text",
+            ],
+        ),
+        (
+            "matrix_retries_rows_with_failed_accuracy_tasks",
+            [
+                sys.executable,
+                "-c",
+                "import json,tempfile; from pathlib import Path; from tools.run_edge_matrix import _missing_pipeline_artifacts; "
+                "root=Path(tempfile.mkdtemp(prefix='llmcbench-failed-accuracy-')); "
+                "[(root/name).write_text('{}') for name in ('summary.json','compression.json','deployment.json','resource.json')]; "
+                "(root/'accuracy.json').write_text(json.dumps({'failed_tasks':{'mmlu':{'error':'429'}}})); "
+                "assert _missing_pipeline_artifacts(root)==['accuracy_failed_tasks:mmlu']",
             ],
         ),
         (

@@ -160,6 +160,11 @@ def prewarm(args: argparse.Namespace) -> None:
         env["HF_ENDPOINT"] = args.hf_endpoint
     if args.data_dir:
         env["HF_DATASETS_CACHE"] = str(Path(args.data_dir).expanduser())
+        snapshot_root = Path(args.data_dir).expanduser() / "snapshots"
+        if snapshot_root.is_dir():
+            env["LLMCBENCH_DATASET_SNAPSHOT_ROOT"] = str(snapshot_root.resolve())
+            env["HF_DATASETS_OFFLINE"] = "1"
+            env["HF_HUB_OFFLINE"] = "1"
     if args.cache_dir:
         cache = str(Path(args.cache_dir).expanduser())
         env["HF_HOME"] = cache
@@ -187,7 +192,7 @@ def prewarm(args: argparse.Namespace) -> None:
             cmd = [
                 sys.executable,
                 "-m",
-                "lm_eval",
+                "edge_benchmark.lm_eval_compat",
                 "--model",
                 "hf",
                 "--model_args",

@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable
+from typing import Any
 
+from .dataset_compat import apply_local_dataset_snapshot_patch
 from .runtime_compat import apply_runtime_compatibility_patches
 
 
@@ -33,6 +34,7 @@ def _patch_auto_model_quantization_kwargs() -> None:
 
 def main() -> None:
     apply_runtime_compatibility_patches()
+    apply_local_dataset_snapshot_patch()
     _patch_auto_model_quantization_kwargs()
     from lm_eval.__main__ import cli_evaluate
 

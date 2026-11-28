@@ -442,3 +442,5 @@ mmlu,arc_challenge,hellaswag,piqa,winogrande
 ```
 
 MMLU 最终结果要求完整子科目覆盖，不能用单个 smoke 子任务代替。
+
+正式评测会把 lm-eval 使用的数据集 ID 自动映射到 `.llmcbench/datasets/snapshots/`，并启用离线模式；准备完成后不会再次访问 Hugging Face 或镜像站生成同一批 split。
