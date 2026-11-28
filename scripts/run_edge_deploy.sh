@@ -44,3 +44,6 @@ fi
 ARGS+=(--max-memory "${MAX_MEMORY}")
 
 "${PYTHON_BIN}" -m edge_benchmark deploy "${ARGS[@]}"
+"${PYTHON_BIN}" -m edge_benchmark.console_report \
+  --job-root "${OUTPUT_BASE}" --model-name "${MODEL_NAME}" \
+  --method "${COMPRESSION_METHOD}" --section deployment

@@ -1,0 +1,208 @@
+"""Compact lm-evaluation-harness-style terminal tables."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+from pathlib import Path
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+
+
+TASK_ORDER = ("mmlu", "arc_challenge", "hellaswag", "piqa", "winogrande")
+TASK_METRIC_PREFERENCES = {
+    "arc_challenge": ("acc_norm,none", "acc,none"),
+    "hellaswag": ("acc_norm,none", "acc,none"),
+    "piqa": ("acc_norm,none", "acc,none"),
+}
+
+
+def _load_json(path: Path) -> Dict:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        return payload if isinstance(payload, dict) else {}
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def _metric(metrics: Dict, task: str) -> Tuple[Optional[str], Optional[float], Optional[float]]:
+    preferences = TASK_METRIC_PREFERENCES.get(
+        task,
+        ("acc,none", "acc_norm,none", "exact_match,none"),
+    )
+    key = next(
+        (
+            candidate
+            for candidate in preferences
+            if isinstance(metrics.get(candidate), (int, float))
+        ),
+        None,
+    )
+    if key is None:
+        key = next(
+            (
+                candidate
+                for candidate, value in metrics.items()
+                if candidate.startswith("acc")
+                and "stderr" not in candidate
+                and isinstance(value, (int, float))
+            ),
+            None,
+        )
+    if key is None:
+        return None, None, None
+    metric_name, _, filter_name = key.partition(",")
+    stderr_key = f"{metric_name}_stderr,{filter_name}" if filter_name else f"{metric_name}_stderr"
+    stderr = metrics.get(stderr_key)
+    return key, float(metrics[key]), float(stderr) if isinstance(stderr, (int, float)) else None
+
+
+def _mmlu_metric(results: Dict) -> Tuple[str, Optional[float], Optional[float]]:
+    direct_key, direct_value, direct_stderr = _metric(results.get("mmlu", {}), "mmlu")
+    if direct_value is not None:
+        return direct_key or "acc,none", direct_value, direct_stderr
+
+    values: List[float] = []
+    stderrs: List[float] = []
+    metric_names: List[str] = []
+    for task, metrics in results.items():
+        if not task.startswith("mmlu_") or not isinstance(metrics, dict):
+            continue
+        metric_name, value, stderr = _metric(metrics, task)
+        if value is not None:
+            values.append(value)
+            metric_names.append(metric_name or "acc,none")
+            if stderr is not None:
+                stderrs.append(stderr)
+    if not values:
+        return "acc,none", None, None
+    aggregate_stderr = (
+        math.sqrt(sum(value * value for value in stderrs)) / len(values)
+        if len(stderrs) == len(values)
+        else None
+    )
+    metric_name = metric_names[0] if len(set(metric_names)) == 1 else "acc,none"
+    return metric_name, sum(values) / len(values), aggregate_stderr
+
+
+def _render_table(headers: Sequence[str], rows: Iterable[Sequence[object]]) -> str:
+    rendered_rows = [[str(value) for value in row] for row in rows]
+    if not rendered_rows:
+        return ""
+    widths = [
+        max(len(str(header)), *(len(row[index]) for row in rendered_rows))
+        for index, header in enumerate(headers)
+    ]
+
+    def line(values: Sequence[object]) -> str:
+        return "| " + " | ".join(
+            str(value).ljust(widths[index]) for index, value in enumerate(values)
+        ) + " |"
+
+    separator = "|-" + "-|-".join("-" * width for width in widths) + "-|"
+    return "\n".join([line(headers), separator, *(line(row) for row in rendered_rows)])
+
+
+def _accuracy_table(accuracy: Dict) -> str:
+    results = accuracy.get("results") if isinstance(accuracy.get("results"), dict) else {}
+    num_fewshot = accuracy.get("num_fewshot")
+    shots = 0 if num_fewshot is None else num_fewshot
+    rows = []
+    for task in TASK_ORDER:
+        if task == "mmlu":
+            metric_key, value, stderr = _mmlu_metric(results)
+        else:
+            metric_key, value, stderr = _metric(results.get(task, {}), task)
+            metric_key = metric_key or "-"
+        metric_name, _, filter_name = metric_key.partition(",")
+        rows.append(
+            [
+                task,
+                shots,
+                filter_name or "-",
+                metric_name,
+                "↑",
+                f"{value:.4f}" if value is not None else "-",
+                "±",
+                f"{stderr:.4f}" if stderr is not None else "-",
+            ]
+        )
+    return _render_table(
+        ["Tasks", "n-shot", "Filter", "Metric", "", "Value", "", "Stderr"],
+        rows,
+    )
+
+
+def _metric_table(deployment: Dict, resource: Dict, sections: set[str]) -> str:
+    compute = resource.get("compute_complexity") if isinstance(resource.get("compute_complexity"), dict) else {}
+    rows = []
+    metrics = []
+    if "deployment" in sections:
+        metrics.extend(
+            [
+                ("推理速度", deployment.get("tokens_per_second"), "tokens/s"),
+                ("峰值显存", deployment.get("deployment_memory_measured_peak_gb"), "GB"),
+            ]
+        )
+    if "resource" in sections:
+        metrics.extend(
+            [
+                ("Checkpoint 存储", resource.get("storage_gb"), "GB"),
+                ("稀疏率", (resource.get("parameter_stats") or {}).get("sparsity"), ""),
+                ("FLOPs", compute.get("flops"), ""),
+                ("MACs", compute.get("macs"), ""),
+            ]
+        )
+    for name, value, unit in metrics:
+        if isinstance(value, float):
+            rendered = f"{value:.4f}"
+        elif value is None:
+            rendered = "-"
+        else:
+            rendered = str(value)
+        rows.append([name, rendered, unit])
+    return _render_table(["指标", "结果", "单位"], rows)
+
+
+def print_job_result_tables(
+    job_root: Path,
+    model_name: str,
+    method: str,
+    sections: Sequence[str] = ("accuracy", "deployment", "resource"),
+) -> None:
+    selected = set(sections)
+    accuracy = _load_json(job_root / "accuracy.json")
+    deployment = _load_json(job_root / "deployment.json")
+    resource = _load_json(job_root / "resource.json")
+    print(f"\n{model_name}（{method}）结果", flush=True)
+    if "accuracy" in selected and accuracy:
+        print(_accuracy_table(accuracy), flush=True)
+    if selected.intersection({"deployment", "resource"}) and (deployment or resource):
+        if "accuracy" in selected and accuracy:
+            print(flush=True)
+        print(_metric_table(deployment, resource, selected), flush=True)
+    print(flush=True)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--job-root", required=True)
+    parser.add_argument("--model-name", required=True)
+    parser.add_argument("--method", required=True)
+    parser.add_argument(
+        "--section",
+        action="append",
+        choices=("accuracy", "deployment", "resource"),
+        default=[],
+    )
+    args = parser.parse_args()
+    print_job_result_tables(
+        Path(args.job_root).expanduser(),
+        args.model_name,
+        args.method,
+        args.section or ("accuracy", "deployment", "resource"),
+    )
+
+
+if __name__ == "__main__":
+    main()

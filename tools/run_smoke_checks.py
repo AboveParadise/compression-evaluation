@@ -3627,19 +3627,21 @@ def run_checks(args: argparse.Namespace) -> Dict:
             ],
         ),
         (
-            "matrix_prints_only_progress_and_model_summary",
+            "matrix_prints_lm_eval_style_task_table",
             [
                 sys.executable,
                 "-c",
                 "import contextlib,io,json,tempfile; from pathlib import Path; "
-                "from tools.run_edge_matrix import _print_model_results_table; "
+                "from edge_benchmark.console_report import print_job_result_tables; "
                 "root=Path(tempfile.mkdtemp(prefix='llmcbench-result-table-')); job=root/'Qwen3-8B'/'awq'; job.mkdir(parents=True); "
-                "(job/'accuracy.json').write_text(json.dumps({'results':{'mmlu_abstract_algebra':{'acc,none':0.5},'arc_challenge':{'acc_norm,none':0.6},'hellaswag':{'acc_norm,none':0.7},'piqa':{'acc_norm,none':0.8},'winogrande':{'acc,none':0.9}},'failed_tasks':{}})); "
+                "(job/'accuracy.json').write_text(json.dumps({'num_fewshot':0,'results':{'mmlu_abstract_algebra':{'acc,none':0.5,'acc_stderr,none':0.01},'arc_challenge':{'acc_norm,none':0.6,'acc_norm_stderr,none':0.02},'hellaswag':{'acc_norm,none':0.7},'piqa':{'acc_norm,none':0.8},'winogrande':{'acc,none':0.9}},'failed_tasks':{}})); "
                 "(job/'deployment.json').write_text(json.dumps({'tokens_per_second':12.34,'deployment_memory_measured_peak_gb':8.5})); "
                 "(job/'resource.json').write_text(json.dumps({'storage_gb':4.2,'compute_complexity':{'flops':'1.00 TFLOPs'}})); "
                 "out=io.StringIO(); "
-                "ctx=contextlib.redirect_stdout(out); ctx.__enter__(); _print_model_results_table(root,'Qwen3-8B',['awq']); ctx.__exit__(None,None,None); text=out.getvalue(); "
-                "assert '结果汇总' in text and 'Qwen3-8B' in text and '50.00' in text and '12.34' in text and '1.00 TFLOPs' in text; "
+                "ctx=contextlib.redirect_stdout(out); ctx.__enter__(); print_job_result_tables(job,'Qwen3-8B','awq'); ctx.__exit__(None,None,None); text=out.getvalue(); "
+                "assert 'Tasks' in text and 'Metric' in text and 'Stderr' in text; "
+                "assert all(task in text for task in ('mmlu','arc_challenge','hellaswag','piqa','winogrande')); "
+                "assert '0.5000' in text and '0.0100' in text and '12.3400' in text and '1.00 TFLOPs' in text; "
                 "matrix=Path('tools/run_edge_matrix.py').read_text(); cli=Path('edge_benchmark/cli.py').read_text(); "
                 "assert 'subprocess.Popen' in matrix and 'LLMCBENCH_PROGRESS\\t' in matrix; "
                 "assert '正在评测指标：稀疏量化精度' in cli and '正在评测指标：部署能力' in cli and '正在评测指标：推理资源' in cli",

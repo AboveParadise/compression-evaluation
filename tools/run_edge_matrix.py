@@ -9,6 +9,8 @@ import time
 from pathlib import Path
 from typing import Dict, Iterable, List
 
+from edge_benchmark.console_report import print_job_result_tables
+
 
 def _load_config(path: str) -> Dict:
     return json.loads(Path(path).read_text(encoding="utf-8"))
@@ -265,95 +267,6 @@ def _run_logged(cmd: List[str], env: Dict[str, str], log_path: Path) -> int:
             if line.startswith("LLMCBENCH_PROGRESS\t"):
                 print(line.split("\t", 1)[1].rstrip(), flush=True)
         return proc.wait()
-
-
-def _load_result_json(path: Path) -> Dict:
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-        return payload if isinstance(payload, dict) else {}
-    except (OSError, ValueError, TypeError):
-        return {}
-
-
-def _best_score(metrics: Dict, task: str) -> object:
-    preferences = (
-        ("acc_norm,none", "acc,none")
-        if task in {"arc_challenge", "hellaswag", "piqa"}
-        else ("acc,none", "acc_norm,none", "exact_match,none")
-    )
-    for key in preferences:
-        value = metrics.get(key)
-        if isinstance(value, (int, float)):
-            return value
-    return None
-
-
-def _accuracy_scores(payload: Dict) -> Dict[str, object]:
-    results = payload.get("results") if isinstance(payload.get("results"), dict) else {}
-    scores = {
-        task: _best_score(results.get(task, {}), task)
-        for task in ("arc_challenge", "hellaswag", "piqa", "winogrande")
-    }
-    mmlu_values = [
-        _best_score(metrics, task)
-        for task, metrics in results.items()
-        if task.startswith("mmlu_") and isinstance(metrics, dict)
-    ]
-    mmlu_values = [value for value in mmlu_values if isinstance(value, (int, float))]
-    direct_mmlu = _best_score(results.get("mmlu", {}), "mmlu")
-    scores["mmlu"] = (
-        sum(mmlu_values) / len(mmlu_values)
-        if mmlu_values
-        else direct_mmlu
-    )
-    return scores
-
-
-def _format_number(value: object, digits: int = 2, percent: bool = False) -> str:
-    if not isinstance(value, (int, float)):
-        return "-"
-    scaled = value * 100 if percent else value
-    return f"{scaled:.{digits}f}"
-
-
-def _print_model_results_table(output_root: Path, model_name: str, methods: List[str]) -> None:
-    rows = []
-    for method in methods:
-        job_root = output_root / model_name / method
-        accuracy = _load_result_json(job_root / "accuracy.json")
-        deployment = _load_result_json(job_root / "deployment.json")
-        resource = _load_result_json(job_root / "resource.json")
-        if not accuracy or not deployment or not resource or accuracy.get("failed_tasks"):
-            continue
-        scores = _accuracy_scores(accuracy)
-        compute = resource.get("compute_complexity") if isinstance(resource.get("compute_complexity"), dict) else {}
-        rows.append(
-            [
-                model_name,
-                method,
-                _format_number(scores.get("mmlu"), percent=True),
-                _format_number(scores.get("arc_challenge"), percent=True),
-                _format_number(scores.get("hellaswag"), percent=True),
-                _format_number(scores.get("piqa"), percent=True),
-                _format_number(scores.get("winogrande"), percent=True),
-                _format_number(deployment.get("tokens_per_second")),
-                _format_number(deployment.get("deployment_memory_measured_peak_gb")),
-                _format_number(resource.get("storage_gb")),
-                str(compute.get("flops") or "-"),
-            ]
-        )
-    if not rows:
-        return
-    headers = ["模型", "方法", "MMLU%", "ARC%", "HellaSwag%", "PIQA%", "WinoGrande%", "tokens/s", "显存GB", "存储GB", "FLOPs"]
-    widths = [max(len(str(value)) for value in [header, *[row[index] for row in rows]]) for index, header in enumerate(headers)]
-    def render(values: List[object]) -> str:
-        return "| " + " | ".join(str(value).ljust(widths[index]) for index, value in enumerate(values)) + " |"
-    print("\n结果汇总", flush=True)
-    print(render(headers), flush=True)
-    print("|-" + "-|-".join("-" * width for width in widths) + "-|", flush=True)
-    for row in rows:
-        print(render(row), flush=True)
-    print(flush=True)
 
 
 def _git_value(args: List[str]) -> str:
@@ -672,7 +585,6 @@ def run_matrix(args: argparse.Namespace) -> None:
     skipped_external = []
     job_records = []
     for model in models:
-        failures_before_model = len(failed)
         for method in methods:
             job_defaults = _job_defaults(config, model["name"], method)
             if args.output_root:
@@ -718,6 +630,8 @@ def run_matrix(args: argparse.Namespace) -> None:
                             "job_overrides": job_defaults,
                         }
                     )
+                    if not args.dry_run:
+                        print_job_result_tables(output_root, model["name"], method)
                     continue
             precompressed_path = _precompressed_path(config, model["name"], method)
             env = _build_env(job_defaults, model, method, output_root, precompressed_path)
@@ -775,6 +689,7 @@ def run_matrix(args: argparse.Namespace) -> None:
                         "elapsed_seconds": elapsed,
                     }
                 )
+                print_job_result_tables(output_root, model["name"], method)
             else:
                 reason = "subprocess_failed" if returncode != 0 else "missing_summary"
                 failure = {
@@ -801,8 +716,6 @@ def run_matrix(args: argparse.Namespace) -> None:
                     break
         if failed and args.stop_on_error:
             break
-        if len(failed) == failures_before_model and not args.dry_run:
-            _print_model_results_table(Path(defaults["output_root"]).expanduser(), model["name"], methods)
 
     report = {
         "completed": completed,

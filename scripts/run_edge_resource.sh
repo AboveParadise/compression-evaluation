@@ -40,3 +40,6 @@ if [[ -n "${PROMPT_FILE:-}" ]]; then
 fi
 
 "${PYTHON_BIN}" -m edge_benchmark resource "${ARGS[@]}"
+"${PYTHON_BIN}" -m edge_benchmark.console_report \
+  --job-root "${OUTPUT_BASE}" --model-name "${MODEL_NAME}" \
+  --method "${COMPRESSION_METHOD}" --section resource
