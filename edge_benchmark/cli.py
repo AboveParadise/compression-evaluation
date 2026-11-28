@@ -61,7 +61,12 @@ def _write_json(payload: Dict, output: Optional[str]) -> None:
     if output:
         _ensure_parent(output)
         Path(output).write_text(text + "\n", encoding="utf-8")
-    print(text)
+    if os.environ.get("LLMCBENCH_QUIET") != "1":
+        print(text)
+
+
+def _print_progress(label: str) -> None:
+    print(f"LLMCBENCH_PROGRESS\t{label}", flush=True)
 
 
 def _configure_hf_cache(cache_dir: Optional[str], data_dir: Optional[str]) -> Dict[str, str]:
@@ -592,6 +597,7 @@ def run_pipeline(args: argparse.Namespace) -> None:
     )
 
     if not args.skip_accuracy:
+        _print_progress("正在评测指标：稀疏量化精度")
         if args.split_accuracy_tasks:
             accuracy_output = _run_split_accuracy(args, compressed_model_path, output_root)
             summary["steps"]["accuracy"] = accuracy_output
@@ -604,6 +610,7 @@ def run_pipeline(args: argparse.Namespace) -> None:
             summary["steps"]["accuracy"] = accuracy_args.output
 
     if not args.skip_deploy:
+        _print_progress("正在评测指标：部署能力")
         deploy_args = argparse.Namespace(**vars(args))
         deploy_args.model_path = compressed_model_path
         deploy_args.output = str(output_root / "deployment.json")
@@ -618,6 +625,7 @@ def run_pipeline(args: argparse.Namespace) -> None:
         summary["steps"]["deployment"] = deploy_args.output
 
     if not args.skip_resource:
+        _print_progress("正在评测指标：推理资源")
         resource_args = argparse.Namespace(**vars(args))
         resource_args.model_path = compressed_model_path
         resource_args.output = str(output_root / "resource.json")

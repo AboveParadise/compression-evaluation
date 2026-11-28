@@ -78,5 +78,6 @@ def apply_local_dataset_snapshot_patch() -> Dict[str, str]:
         huggingface_hub.constants.HF_HUB_OFFLINE = True
     except (ImportError, AttributeError):
         pass
-    print(f"[dataset] using local snapshots: {snapshot_root}", file=sys.stderr)
+    if os.environ.get("LLMCBENCH_QUIET") != "1":
+        print(f"[dataset] using local snapshots: {snapshot_root}", file=sys.stderr)
     return replacements

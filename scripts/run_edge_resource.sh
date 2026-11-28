@@ -1,18 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-export HF_ENDPOINT="${HF_ENDPOINT:-https://hf-mirror.com}"
-export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
-PYTHON_BIN="${PYTHON_BIN:-python3}"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
+cd "${PROJECT_ROOT}"
+source "${SCRIPT_DIR}/edge_job_defaults.sh"
 
-MODEL_PATH="${MODEL_PATH:-/path/to/compressed/model}"
-MODEL_NAME="${MODEL_NAME:-LLaMA3-8B}"
-COMPRESSION_METHOD="${COMPRESSION_METHOD:-gptq}"
-HF_CACHE_DIR="${HF_CACHE_DIR:-/data/hf_cache}"
-OUTPUT_DIR="${OUTPUT_DIR:-outputs/edge_resource}"
-OUTPUT_FILE="${OUTPUT_FILE:-${OUTPUT_DIR}/${MODEL_NAME}_${COMPRESSION_METHOD}.json}"
-MAX_MEMORY="${MAX_MEMORY:-0:22GiB,cpu:120GiB}"
-MIN_FREE_GPU_MEMORY_GB="${MIN_FREE_GPU_MEMORY_GB:-20}"
+OUTPUT_FILE="${OUTPUT_BASE}/resource.json"
+echo "正在评测模型：${MODEL_NAME}（${COMPRESSION_METHOD}）"
+echo "正在评测指标：推理资源"
 
 ARGS=(
   --model-path "${MODEL_PATH}"
@@ -21,19 +17,19 @@ ARGS=(
   --cache-dir "${HF_CACHE_DIR}"
   --hf-endpoint "${HF_ENDPOINT}"
   --min-free-gpu-memory-gb "${MIN_FREE_GPU_MEMORY_GB}"
-  --dtype "${DTYPE:-fp16}"
+  --dtype "${DTYPE}"
   --device "${DEVICE:-cuda:0}"
-  --device-map "${DEVICE_MAP:-auto}"
-  --seqlen "${SEQLEN:-2048}"
-  --input-length "${INPUT_LENGTH:-2048}"
-  --max-new-tokens "${MAX_NEW_TOKENS:-128}"
-  --sparsity-sample-tensors "${SPARSITY_SAMPLE_TENSORS:--1}"
-  --quant-bits "${QUANT_BITS:-4}"
-  --group-size "${GROUP_SIZE:-128}"
+  --device-map "${DEVICE_MAP}"
+  --seqlen "${SEQLEN}"
+  --input-length "${INPUT_LENGTH}"
+  --max-new-tokens "${MAX_NEW_TOKENS}"
+  --sparsity-sample-tensors "${SPARSITY_SAMPLE_TENSORS}"
+  --quant-bits "${QUANT_BITS}"
+  --group-size "${GROUP_SIZE}"
   --output "${OUTPUT_FILE}"
 )
 
-if [[ -n "${ATTN_IMPLEMENTATION:-}" ]]; then
+if [[ -n "${ATTN_IMPLEMENTATION}" ]]; then
   ARGS+=(--attn-implementation "${ATTN_IMPLEMENTATION}")
 fi
 

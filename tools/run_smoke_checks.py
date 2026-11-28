@@ -3330,6 +3330,7 @@ def run_checks(args: argparse.Namespace) -> Dict:
         ("accuracy_script", ["bash", "-n", "scripts/run_edge_accuracy.sh"]),
         ("deploy_script", ["bash", "-n", "scripts/run_edge_deploy.sh"]),
         ("resource_script", ["bash", "-n", "scripts/run_edge_resource.sh"]),
+        ("standalone_defaults_script", ["bash", "-n", "scripts/edge_job_defaults.sh"]),
         ("pipeline_script", ["bash", "-n", "scripts/run_edge_pipeline.sh"]),
         (
             "standalone_wrapper_params",
@@ -3340,20 +3341,28 @@ def run_checks(args: argparse.Namespace) -> Dict:
                 "a=Path('scripts/run_edge_accuracy.sh').read_text(); "
                 "d=Path('scripts/run_edge_deploy.sh').read_text(); "
                 "r=Path('scripts/run_edge_resource.sh').read_text(); "
-                "assert all('CUDA_VISIBLE_DEVICES=\"${CUDA_VISIBLE_DEVICES:-0}\"' in text for text in (a,d,r)); "
-                "assert '${TASKS:-' in a and '${BATCH_SIZE:-' in a and '${LIMIT:-' in a; "
-                "assert '${INPUT_LENGTH:-' in d and '${MAX_NEW_TOKENS:-' in d and '${REPEAT:-' in d; "
-                "assert '${SEQLEN:-' in r and '${SPARSITY_SAMPLE_TENSORS:-' in r; "
-                "assert '${QUANT_BITS:-' in r and '${GROUP_SIZE:-' in r; "
-                "assert '${DTYPE:-fp16}' in a and '${DTYPE:-fp16}' in d and '${DTYPE:-fp16}' in r; "
-                "assert all('MAX_MEMORY=\"${MAX_MEMORY:-0:22GiB,cpu:120GiB}\"' in text for text in (a,d,r)); "
-                "assert all('MIN_FREE_GPU_MEMORY_GB=\"${MIN_FREE_GPU_MEMORY_GB:-20}\"' in text for text in (a,d,r)); "
+                "common=Path('scripts/edge_job_defaults.sh').read_text(); "
+                "assert all('source \"${SCRIPT_DIR}/edge_job_defaults.sh\"' in text for text in (a,d,r)); "
+                "assert 'MODEL_NAME=\"${MODEL_NAME:-Qwen3-8B}\"' in common; "
+                "assert 'COMPRESSION_METHOD=\"${COMPRESSION_METHOD:-awq}\"' in common; "
+                "assert 'edge_4090_prepared_models.json' in common and 'precompressed_paths' in common; "
+                "assert all('LLMCBENCH_QUIET=1' not in text for text in (a,d,r)); "
+                "assert 'export LLMCBENCH_QUIET=1' in common; "
+                "assert '${TASKS}' in a and '${BATCH_SIZE}' in a and '${LIMIT:-}' in a; "
+                "assert '${INPUT_LENGTH}' in d and '${MAX_NEW_TOKENS}' in d and '${REPEAT}' in d; "
+                "assert '${SEQLEN}' in r and '${SPARSITY_SAMPLE_TENSORS}' in r; "
+                "assert '${QUANT_BITS}' in r and '${GROUP_SIZE}' in r; "
+                "assert '${DTYPE}' in a and '${DTYPE}' in d and '${DTYPE}' in r; "
                 "assert all('--max-memory \"${MAX_MEMORY}\"' in text for text in (a,d,r)); "
                 "assert all('--min-free-gpu-memory-gb \"${MIN_FREE_GPU_MEMORY_GB}\"' in text for text in (a,d,r)); "
-                "assert 'DEPLOYMENT_MEMORY_LIMIT_GB=\"${DEPLOYMENT_MEMORY_LIMIT_GB:-24}\"' in d; "
                 "assert '--deployment-memory-limit-gb \"${DEPLOYMENT_MEMORY_LIMIT_GB}\"' in d; "
                 "readme=Path('README.md').read_text(); "
-                "assert '## 6. 单独运行某个评测工具' in readme",
+                "section=readme[readme.index('## 6. 单独运行某个评测工具'):readme.index('## 7.')]; "
+                "assert section.count('```bash') == 3; "
+                "assert 'export ' not in section and 'python -m ' not in section; "
+                "assert 'bash scripts/run_edge_accuracy.sh' in section; "
+                "assert 'bash scripts/run_edge_deploy.sh' in section; "
+                "assert 'bash scripts/run_edge_resource.sh' in section",
             ],
         ),
         (
@@ -3615,6 +3624,25 @@ def run_checks(args: argparse.Namespace) -> Dict:
                 "assert manifest['compressed_model_path']==str(checkpoint); assert manifest['reused_existing'] is True; "
                 "matrix=Path('tools/run_edge_matrix.py').read_text(); pipeline=Path('scripts/run_edge_pipeline.sh').read_text(); "
                 "assert 'env[\"REUSE_EXISTING_COMPRESSED\"] = \"1\"' in matrix; assert '--reuse-existing-compressed' in pipeline",
+            ],
+        ),
+        (
+            "matrix_prints_only_progress_and_model_summary",
+            [
+                sys.executable,
+                "-c",
+                "import contextlib,io,json,tempfile; from pathlib import Path; "
+                "from tools.run_edge_matrix import _print_model_results_table; "
+                "root=Path(tempfile.mkdtemp(prefix='llmcbench-result-table-')); job=root/'Qwen3-8B'/'awq'; job.mkdir(parents=True); "
+                "(job/'accuracy.json').write_text(json.dumps({'results':{'mmlu_abstract_algebra':{'acc,none':0.5},'arc_challenge':{'acc_norm,none':0.6},'hellaswag':{'acc_norm,none':0.7},'piqa':{'acc_norm,none':0.8},'winogrande':{'acc,none':0.9}},'failed_tasks':{}})); "
+                "(job/'deployment.json').write_text(json.dumps({'tokens_per_second':12.34,'deployment_memory_measured_peak_gb':8.5})); "
+                "(job/'resource.json').write_text(json.dumps({'storage_gb':4.2,'compute_complexity':{'flops':'1.00 TFLOPs'}})); "
+                "out=io.StringIO(); "
+                "ctx=contextlib.redirect_stdout(out); ctx.__enter__(); _print_model_results_table(root,'Qwen3-8B',['awq']); ctx.__exit__(None,None,None); text=out.getvalue(); "
+                "assert '结果汇总' in text and 'Qwen3-8B' in text and '50.00' in text and '12.34' in text and '1.00 TFLOPs' in text; "
+                "matrix=Path('tools/run_edge_matrix.py').read_text(); cli=Path('edge_benchmark/cli.py').read_text(); "
+                "assert 'subprocess.Popen' in matrix and 'LLMCBENCH_PROGRESS\\t' in matrix; "
+                "assert '正在评测指标：稀疏量化精度' in cli and '正在评测指标：部署能力' in cli and '正在评测指标：推理资源' in cli",
             ],
         ),
         (

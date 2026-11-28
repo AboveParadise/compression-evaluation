@@ -282,52 +282,24 @@ bash scripts/run_edge_4090_full.sh
 
 ## 6. 单独运行某个评测工具
 
-以下示例使用已准备的 Qwen3 AWQ checkpoint。
-
-```bash
-source .llmcbench/venv/bin/activate
-
-export MODEL_PATH="$PWD/.llmcbench/models/precompressed/Qwen3-8B-awq"
-export MODEL_NAME=Qwen3-8B
-export COMPRESSION_METHOD=awq
-export HF_CACHE_DIR="$PWD/.llmcbench/hf_cache"
-export DATA_DIR="$PWD/.llmcbench/datasets"
-export CUDA_VISIBLE_DEVICES=0
-```
+三个脚本默认评测已准备好的 `Qwen3-8B/AWQ`，自动从最终矩阵配置读取 checkpoint、缓存路径和全部评测参数。需要更换对象时，修改 `scripts/edge_job_defaults.sh` 顶部的模型与方法即可。
 
 ### 6.1 精度评测
 
 ```bash
-export TASKS=mmlu,arc_challenge,hellaswag,piqa,winogrande
-export BATCH_SIZE=1
 bash scripts/run_edge_accuracy.sh
 ```
 
 ### 6.2 部署能力评测
 
 ```bash
-export INPUT_LENGTH=2048
-export MAX_NEW_TOKENS=128
-export DEPLOYMENT_BATCH_SIZE=1
-export REPEAT=3
 bash scripts/run_edge_deploy.sh
 ```
 
 ### 6.3 推理资源评测
 
 ```bash
-export SEQLEN=2048
-export QUANT_BITS=4
-export GROUP_SIZE=128
 bash scripts/run_edge_resource.sh
-```
-
-三个工具也可直接调用：
-
-```bash
-python -m edge_benchmark accuracy --help
-python -m edge_benchmark deploy --help
-python -m edge_benchmark resource --help
 ```
 
 ## 7. 输出文件

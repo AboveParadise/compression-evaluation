@@ -34,12 +34,12 @@ def _validate_paper_protocol_preflight(args: argparse.Namespace) -> None:
         cmd.extend(["--only-model", model_name])
     for method in args.only_method:
         cmd.extend(["--only-method", method])
-    print(f"[paper-protocol-preflight] {' '.join(shlex.quote(part) for part in cmd)}")
-    proc = subprocess.run(cmd, text=True, check=False)
+    proc = subprocess.run(cmd, text=True, capture_output=True, check=False)
     if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip()
         raise SystemExit(
             "Paper/official-code protocol preflight failed. Resolve every reported setting "
-            "before starting a strict matrix job."
+            f"before starting a strict matrix job.\n{detail}"
         )
 
 
@@ -195,6 +195,10 @@ def _build_env(defaults: Dict, model: Dict, method: str, output_root: Path, prec
         "REPEAT": str(defaults["repeat"]),
         "DEPLOYMENT_MEMORY_LIMIT_GB": str(defaults.get("deployment_memory_limit_gb", 0)),
         "USE_PRECOMPRESSED": "1" if precompressed_path else "0",
+        "LLMCBENCH_QUIET": "1",
+        "TRANSFORMERS_VERBOSITY": "error",
+        "HF_HUB_DISABLE_PROGRESS_BARS": "1",
+        "DATASETS_VERBOSITY": "error",
     }
     for key, value in mapping.items():
         if value not in (None, ""):
@@ -246,13 +250,110 @@ def _run_logged(cmd: List[str], env: Dict[str, str], log_path: Path) -> int:
     with log_path.open("w", encoding="utf-8") as handle:
         handle.write(f"$ {shell_cmd}\n")
         handle.flush()
-        proc = subprocess.run(
-            ["bash", "-o", "pipefail", "-c", f"{shell_cmd} 2>&1 | tee -a {shlex.quote(str(log_path))}"],
+        proc = subprocess.Popen(
+            cmd,
             env=env,
             text=True,
-            check=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            bufsize=1,
         )
-    return proc.returncode
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            handle.write(line)
+            handle.flush()
+            if line.startswith("LLMCBENCH_PROGRESS\t"):
+                print(line.split("\t", 1)[1].rstrip(), flush=True)
+        return proc.wait()
+
+
+def _load_result_json(path: Path) -> Dict:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        return payload if isinstance(payload, dict) else {}
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def _best_score(metrics: Dict, task: str) -> object:
+    preferences = (
+        ("acc_norm,none", "acc,none")
+        if task in {"arc_challenge", "hellaswag", "piqa"}
+        else ("acc,none", "acc_norm,none", "exact_match,none")
+    )
+    for key in preferences:
+        value = metrics.get(key)
+        if isinstance(value, (int, float)):
+            return value
+    return None
+
+
+def _accuracy_scores(payload: Dict) -> Dict[str, object]:
+    results = payload.get("results") if isinstance(payload.get("results"), dict) else {}
+    scores = {
+        task: _best_score(results.get(task, {}), task)
+        for task in ("arc_challenge", "hellaswag", "piqa", "winogrande")
+    }
+    mmlu_values = [
+        _best_score(metrics, task)
+        for task, metrics in results.items()
+        if task.startswith("mmlu_") and isinstance(metrics, dict)
+    ]
+    mmlu_values = [value for value in mmlu_values if isinstance(value, (int, float))]
+    direct_mmlu = _best_score(results.get("mmlu", {}), "mmlu")
+    scores["mmlu"] = (
+        sum(mmlu_values) / len(mmlu_values)
+        if mmlu_values
+        else direct_mmlu
+    )
+    return scores
+
+
+def _format_number(value: object, digits: int = 2, percent: bool = False) -> str:
+    if not isinstance(value, (int, float)):
+        return "-"
+    scaled = value * 100 if percent else value
+    return f"{scaled:.{digits}f}"
+
+
+def _print_model_results_table(output_root: Path, model_name: str, methods: List[str]) -> None:
+    rows = []
+    for method in methods:
+        job_root = output_root / model_name / method
+        accuracy = _load_result_json(job_root / "accuracy.json")
+        deployment = _load_result_json(job_root / "deployment.json")
+        resource = _load_result_json(job_root / "resource.json")
+        if not accuracy or not deployment or not resource or accuracy.get("failed_tasks"):
+            continue
+        scores = _accuracy_scores(accuracy)
+        compute = resource.get("compute_complexity") if isinstance(resource.get("compute_complexity"), dict) else {}
+        rows.append(
+            [
+                model_name,
+                method,
+                _format_number(scores.get("mmlu"), percent=True),
+                _format_number(scores.get("arc_challenge"), percent=True),
+                _format_number(scores.get("hellaswag"), percent=True),
+                _format_number(scores.get("piqa"), percent=True),
+                _format_number(scores.get("winogrande"), percent=True),
+                _format_number(deployment.get("tokens_per_second")),
+                _format_number(deployment.get("deployment_memory_measured_peak_gb")),
+                _format_number(resource.get("storage_gb")),
+                str(compute.get("flops") or "-"),
+            ]
+        )
+    if not rows:
+        return
+    headers = ["模型", "方法", "MMLU%", "ARC%", "HellaSwag%", "PIQA%", "WinoGrande%", "tokens/s", "显存GB", "存储GB", "FLOPs"]
+    widths = [max(len(str(value)) for value in [header, *[row[index] for row in rows]]) for index, header in enumerate(headers)]
+    def render(values: List[object]) -> str:
+        return "| " + " | ".join(str(value).ljust(widths[index]) for index, value in enumerate(values)) + " |"
+    print("\n结果汇总", flush=True)
+    print(render(headers), flush=True)
+    print("|-" + "-|-".join("-" * width for width in widths) + "-|", flush=True)
+    for row in rows:
+        print(render(row), flush=True)
+    print(flush=True)
 
 
 def _git_value(args: List[str]) -> str:
@@ -482,12 +583,17 @@ def _finalize_outputs(args: argparse.Namespace, defaults: Dict) -> Dict:
 
     records = []
     for cmd in steps:
-        print(f"[finalize] {' '.join(cmd)}")
         if args.dry_run:
             records.append({"cmd": cmd, "status": "dry_run"})
             continue
-        proc = subprocess.run(cmd, text=True, check=False)
-        record = {"cmd": cmd, "returncode": proc.returncode, "ok": proc.returncode == 0}
+        proc = subprocess.run(cmd, text=True, capture_output=True, check=False)
+        record = {
+            "cmd": cmd,
+            "returncode": proc.returncode,
+            "ok": proc.returncode == 0,
+            "stdout_tail": (proc.stdout or "")[-8000:],
+            "stderr_tail": (proc.stderr or "")[-8000:],
+        }
         records.append(record)
         if proc.returncode != 0:
             report = {
@@ -510,6 +616,11 @@ def _finalize_outputs(args: argparse.Namespace, defaults: Dict) -> Dict:
                 "edge_prepare_precompressed_report": str(prepare_precompressed_report),
                 "steps": records,
             }
+            finalize_report.parent.mkdir(parents=True, exist_ok=True)
+            finalize_report.write_text(
+                json.dumps(report, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
             raise RuntimeError(json.dumps(report, ensure_ascii=False, indent=2))
 
     report = {
@@ -535,7 +646,6 @@ def _finalize_outputs(args: argparse.Namespace, defaults: Dict) -> Dict:
     }
     finalize_report.parent.mkdir(parents=True, exist_ok=True)
     finalize_report.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps(report, ensure_ascii=False, indent=2))
     return report
 
 
@@ -562,6 +672,7 @@ def run_matrix(args: argparse.Namespace) -> None:
     skipped_external = []
     job_records = []
     for model in models:
+        failures_before_model = len(failed)
         for method in methods:
             job_defaults = _job_defaults(config, model["name"], method)
             if args.output_root:
@@ -579,10 +690,7 @@ def run_matrix(args: argparse.Namespace) -> None:
                         item.startswith("accuracy_failed_tasks:") for item in missing_existing
                     )
                     if retry_failed_accuracy:
-                        print(
-                            f"[retry] {model['name']} {method}: "
-                            f"{'; '.join(missing_existing)}"
-                        )
+                        pass
                     else:
                         failure = {
                             "model": model["name"],
@@ -610,7 +718,6 @@ def run_matrix(args: argparse.Namespace) -> None:
                             "job_overrides": job_defaults,
                         }
                     )
-                    print(f"[skip] {model['name']} {method}: {summary_path} exists")
                     continue
             precompressed_path = _precompressed_path(config, model["name"], method)
             env = _build_env(job_defaults, model, method, output_root, precompressed_path)
@@ -629,14 +736,12 @@ def run_matrix(args: argparse.Namespace) -> None:
                     item = {"model": model["name"], "method": method, "reason": "external_command_not_configured"}
                     skipped_external.append(item)
                     job_records.append({**item, "status": "skipped_external_not_configured", "external_command": None})
-                    print(f"[skip] {model['name']} {method}: external command is not configured")
                     continue
                 external_command = command
                 env["EXTERNAL_COMMAND"] = command
             cmd = ["bash", "scripts/run_edge_pipeline.sh"]
-            print(f"[run] {model['name']} {method} -> {output_root}")
+            print(f"正在评测模型：{model['name']}（{method}）", flush=True)
             if args.dry_run:
-                print(" ".join(cmd))
                 job_records.append(
                     {
                         "model": model["name"],
@@ -687,10 +792,17 @@ def run_matrix(args: argparse.Namespace) -> None:
                 }
                 failed.append(failure)
                 job_records.append({**failure, "status": "failed"})
+                print(
+                    f"评测失败：{model['name']}（{method}），详情见 {log_path}",
+                    file=sys.stderr,
+                    flush=True,
+                )
                 if args.stop_on_error:
                     break
         if failed and args.stop_on_error:
             break
+        if len(failed) == failures_before_model and not args.dry_run:
+            _print_model_results_table(Path(defaults["output_root"]).expanduser(), model["name"], methods)
 
     report = {
         "completed": completed,
@@ -703,14 +815,16 @@ def run_matrix(args: argparse.Namespace) -> None:
     report_path = Path(defaults["output_root"]).expanduser() / "matrix_run_report.json"
     report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps(report, ensure_ascii=False, indent=2))
     if failed:
         raise SystemExit(1)
     if args.finalize:
         try:
             _finalize_outputs(args, defaults)
-        except RuntimeError as exc:
-            print(str(exc), file=sys.stderr)
+        except RuntimeError:
+            print(
+                f"结果汇总失败，详情见 {Path(defaults['output_root']).expanduser() / 'matrix_finalize_report.json'}",
+                file=sys.stderr,
+            )
             raise SystemExit(1)
 
 
