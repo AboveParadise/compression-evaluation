@@ -19,12 +19,9 @@
 - [5. 模型来源与压缩方式](#5-模型来源与压缩方式)
 - [6. 量化 bit 口径](#6-量化-bit-口径)
 - [7. 数据集说明](#7-数据集说明)
-- [8. 运行完整评测矩阵](#8-运行完整评测矩阵)
+- [8. 运行命令](#8-运行命令)
 - [9. 单独运行某个评测工具](#9-单独运行某个评测工具)
 - [10. 输出文件](#10-输出文件)
-- [11. 常用控制参数](#11-常用控制参数)
-- [12. 常见问题](#12-常见问题)
-- [13. 结果使用边界](#13-结果使用边界)
 
 ## 1. 支持范围
 
@@ -159,12 +156,6 @@ export PYTORCH_INDEX_URL=https://mirror.sjtu.edu.cn/pytorch-wheels/cu124
 
 ### 4.4 安装并验证软件环境
 
-先查看安装计划：
-
-```bash
-DRY_RUN=1 bash scripts/install_4090_environment.sh
-```
-
 正式安装：
 
 ```bash
@@ -268,12 +259,6 @@ Prepared model config: .../edge_4090_prepared_models.json
 
 该配置已经写入所有 Base、压缩 checkpoint、数据、缓存、prompt、calibration 和输出的仓库内绝对路径。之后的评测不会再次压缩。
 
-只打印模型准备计划：
-
-```bash
-DRY_RUN=1 bash scripts/prepare_4090_models.sh
-```
-
 只验证已有资产：
 
 ```bash
@@ -323,24 +308,6 @@ FORCE=1 bash scripts/prepare_4090_models.sh
 
 Wanda、SparseGPT 必须从当前统一 Base 生成。SmoothQuant、OmniQuant 不使用之前的 fake-quant 或错误底座公共 checkpoint，而是从同一 Base 生成可追溯工程 checkpoint。
 
-### 5.3 为什么剪枝 buffer 放在 CPU
-
-Wanda/SparseGPT 默认使用：
-
-```text
-pruning_buffer_device=cpu
-```
-
-这是 24GB RTX 4090 的显存安全配置。对于 8B 模型，`128 × 2048 × 4096`
-的 FP16 校准隐藏状态单份约 2GiB，输入/输出双缓冲约 4GiB；FP16 模型权重
-约 15–16GiB，SparseGPT 每层还需要约 0.9–1.1GiB Hessian 和临时矩阵。
-若全部放在 GPU，峰值很容易超过 24GB。
-
-CPU buffer 会增加 PCIe 传输并延长一次性的剪枝生成时间，但不会影响生成后
-checkpoint 的精度评测、推理显存或 tokens/s。正式 4090 实验应保留 CPU
-buffer；只有在 80GB 以上 GPU 上使用自定义压缩命令时，才建议将
-`--pruning-buffer-device` 改为 `cuda:0`。
-
 ## 6. 量化 bit 口径
 
 主矩阵采用：
@@ -379,74 +346,10 @@ mmlu,arc_challenge,hellaswag,piqa,winogrande
 
 MMLU 最终结果要求完整子科目覆盖，不能用单个 smoke 子任务代替。
 
-## 8. 运行完整评测矩阵
-
-### 8.1 设置配置路径
+## 8. 运行命令
 
 ```bash
-source .llmcbench/venv/bin/activate
-
-export CONFIG="$PWD/.llmcbench/outputs/llmcbench_edge_4090/edge_4090_prepared_models.json"
-```
-
-### 8.2 运行非破坏性 dry-run
-
-```bash
-CONFIG="$CONFIG" \
-DRY_RUN=1 \
-RUN_PREWARM=0 \
-CHECK_MODEL_FORWARD=0 \
 bash scripts/run_edge_4090_full.sh
-```
-
-dry-run 不运行长任务，用于检查命令展开、路径和最终矩阵覆盖。
-
-### 8.3 正式预检
-
-```bash
-python tools/run_edge_preflight.py \
-  --config "$CONFIG" \
-  --cuda-visible-devices 0 \
-  --check-model-forward \
-  --check-optional-backend-resolution \
-  --check-quant-runtime \
-  --quant-runtime-generate \
-  --fail-on-blocked-methods \
-  --fail-on-optional-backend-resolution \
-  --fail-on-quant-runtime \
-  --finalize-dry-run \
-  --output "$PWD/.llmcbench/outputs/llmcbench_edge_4090/edge_preflight_report.json"
-```
-
-确认预检报告中：
-
-```json
-{
-  "ok": true
-}
-```
-
-### 8.4 正式运行
-
-建议新开 tmux：
-
-```bash
-tmux new -s llmcbench-eval
-source .llmcbench/venv/bin/activate
-export CONFIG="$PWD/.llmcbench/outputs/llmcbench_edge_4090/edge_4090_prepared_models.json"
-```
-
-启动完整矩阵：
-
-```bash
-CONFIG="$CONFIG" \
-CHECK_OPTIONAL_BACKEND_RESOLUTION=1 \
-FAIL_ON_OPTIONAL_BACKEND_RESOLUTION=1 \
-CHECK_QUANT_RUNTIME=1 \
-QUANT_RUNTIME_GENERATE=1 \
-FAIL_ON_QUANT_RUNTIME=1 \
-bash scripts/run_edge_4090_full.sh 2>&1 | \
-tee .llmcbench/outputs/llmcbench_edge_4090/full_run.log
 ```
 
 脚本将自动执行：
@@ -461,20 +364,6 @@ tee .llmcbench/outputs/llmcbench_edge_4090/full_run.log
 8. 完成审计
 9. 结果 bundle 导出与校验
 
-### 8.5 查看运行状态
-
-另开终端：
-
-```bash
-tail -f .llmcbench/outputs/llmcbench_edge_4090/full_run.log
-nvidia-smi
-```
-
-若 tmux 断开：
-
-```bash
-tmux attach -t llmcbench-eval
-```
 
 ## 9. 单独运行某个评测工具
 
@@ -569,241 +458,4 @@ deployment.json
 resource.json
 summary.json
 job.log
-```
-
-### 10.1 可选：导出代码便携包
-
-如目标机器不能访问 Git 仓库，可导出包含代码、配置和运行说明的便携包：
-
-```bash
-python tools/export_edge_portable_bundle.py \
-  --config .llmcbench/outputs/llmcbench_edge_4090/edge_4090_prepared_models.json \
-  --output-root .llmcbench/outputs/llmcbench_edge_4090 \
-  --output-dir .llmcbench/portable/edge_portable_bundle \
-  --archive .llmcbench/portable/llmcbench_edge_portable.tar.gz \
-  --force
-
-python tools/verify_edge_portable_bundle.py \
-  --bundle-root .llmcbench/portable/edge_portable_bundle \
-  --archive .llmcbench/portable/llmcbench_edge_portable.tar.gz \
-  --require-clean-code \
-  --require-commit "$(git rev-parse HEAD)" \
-  --output .llmcbench/portable/portable_bundle_verify.json
-```
-
-验证器会拒绝脏工作区、commit 不匹配、文件缺失、大小不符或 SHA256 不一致的便携包。
-
-## 11. 常用控制参数
-
-### 11.1 环境安装
-
-```bash
-DRY_RUN=1 bash scripts/install_4090_environment.sh
-VERIFY_ONLY=1 bash scripts/install_4090_environment.sh
-```
-
-默认使用本地 venv。若明确希望使用 Conda：
-
-```bash
-ENV_MANAGER=conda ENV_NAME=llmcbench-edge bash scripts/install_4090_environment.sh
-```
-
-### 11.2 模型准备
-
-```bash
-DRY_RUN=1 bash scripts/prepare_4090_models.sh
-VERIFY_ONLY=1 bash scripts/prepare_4090_models.sh
-FORCE=1 bash scripts/prepare_4090_models.sh
-```
-
-常用资源限制：
-
-```bash
-HF_ENDPOINT=https://hf-mirror.com
-CUDA_VISIBLE_DEVICES=0
-MAX_MEMORY='0:22GiB,cpu:120GiB'
-MIN_FREE_GPU_MEMORY_GB=20
-```
-
-### 11.3 数据准备
-
-```bash
-python scripts/prepare_4090_datasets.py --dry-run
-python scripts/prepare_4090_datasets.py --family mmlu
-python scripts/prepare_4090_datasets.py --retries 8 --retry-delay 30
-```
-
-### 11.4 评测矩阵
-
-```bash
-DRY_RUN=1                 # 只展开命令
-STOP_ON_ERROR=1           # 任一任务失败即停止
-RUN_PREWARM=1             # 运行数据集预热
-CHECK_MODEL_FORWARD=1     # 检查 Base 模型前向
-CHECK_QUANT_RUNTIME=1     # 检查量化 checkpoint 运行时
-QUANT_RUNTIME_GENERATE=1  # 额外执行一次生成 smoke
-```
-
-## 12. 常见问题
-
-### 12.1 `/data` 权限不足
-
-当前版本不再使用 `/data`。执行：
-
-```bash
-git pull
-```
-
-确认脚本输出路径位于：
-
-```text
-当前仓库/.llmcbench/
-```
-
-### 12.2 pip 下载了 `torch-2.14.1`
-
-说明使用了旧版本脚本或没有应用约束文件。停止安装并执行：
-
-```bash
-git pull
-export PYTORCH_INDEX_URL=https://mirror.sjtu.edu.cn/pytorch-wheels/cu124
-bash scripts/install_4090_environment.sh
-```
-
-当前安装器会在所有 pip 阶段应用 `constraints-cu124.txt`，固定：
-
-```text
-torch==2.6.0
-torchvision==0.21.0
-torchaudio==2.6.0
-auto-gptq==0.7.1
-autoawq==0.2.9
-compressed-tensors==0.15.0.1
-bitsandbytes==0.50.1
-```
-
-### 12.3 阿里云 PyTorch 镜像提示 `ResolutionImpossible`
-
-阿里云对应索引没有所需 Python 3.10/cu124 wheel。使用已验证的上海交大镜像：
-
-```bash
-export PYTORCH_INDEX_URL=https://mirror.sjtu.edu.cn/pytorch-wheels/cu124
-```
-
-### 12.4 `pip: command not found`
-
-安装环境后先激活本地 venv，并始终使用 `python -m pip`：
-
-```bash
-source .llmcbench/venv/bin/activate
-python -m pip --version
-```
-
-### 12.5 Hugging Face 镜像返回 429
-
-数据脚本会按 30、60、120、240、300 秒指数退避，并从本地 snapshot 继续。直接重跑即可：
-
-```bash
-python scripts/prepare_4090_datasets.py
-```
-
-模型下载也支持重跑；完整 checkpoint 自动跳过。
-
-### 12.6 Qwen3 GPTQ 报 `qwen3 isn't supported yet`
-
-这是旧脚本在 GPTQ checkpoint 下载失败后错误回退到 AutoGPTQ 0.7.1
-导致的；AutoGPTQ 0.7.1 不支持本地量化 Qwen3。更新代码后重新运行：
-
-```bash
-git pull
-source .llmcbench/venv/bin/activate
-bash scripts/prepare_4090_models.sh
-```
-
-新脚本会对固定的 Qwen3 W4G128 checkpoint 执行可续传指数退避下载。最终
-下载失败时会明确停止，不再进入错误的 AutoGPTQ 回退路径。开头出现的
-`CUDA extension not installed` 只是 AutoGPTQ 警告，不是本次错误根因。
-
-### 12.7 GPU 空闲显存不足
-
-默认要求至少 20GB 空闲显存。检查：
-
-```bash
-nvidia-smi
-```
-
-关闭桌面占用、推理服务或其他 CUDA 任务后重试。不要为了绕过问题直接设置 `MIN_FREE_GPU_MEMORY_GB=0` 运行正式实验。
-
-### 12.8 24GB 上 OOM
-
-默认配置已经使用：
-
-```text
-FP16
-batch size 1
-deployment batch size 1
-max_memory=0:22GiB,cpu:120GiB
-SparseGPT/Wanda calibration buffer on CPU
-```
-
-诊断时可临时降低 `SEQLEN` 或 `INPUT_LENGTH` 到 1024，但正式结果必须恢复锁定配置。
-
-### 12.9 AutoAWQ 弃用警告
-
-AutoAWQ 0.2.9 会打印项目弃用警告，但已锁定在当前兼容栈中。最终是否可用由一 token 生成 probe 和完整量化 runtime preflight 决定，不以 import 成功代替运行验证。
-
-## 13. 结果使用边界
-
-### 13.1 标准矩阵与工程适配
-
-- Wanda、SparseGPT 使用当前仓库实现和锁定校准协议。
-- GPTQ、AWQ 优先使用固定 revision 的完整公开 checkpoint；下载失败时从同一 Base 本地生成。
-- SmoothQuant、OmniQuant 对 LLaMA3/Qwen3 使用明确标记的 target-model engineering adaptation。
-- 工程适配结果可用于项目工具评测，但不能表述为 OpenGVLab/原论文针对该目标模型发布的官方复现。
-
-### 13.2 公平比较
-
-同一模型的所有方法必须使用相同 Base 模型。报告中必须保留：
-
-- Base 仓库与 revision
-- checkpoint 来源
-- 压缩方法和参数
-- calibration 数据、样本数、长度和 seed
-- weight/activation bit 与 group size
-- 真实 packed/integer 或 fake quant 判定
-- runtime profile
-- GPU、CUDA、cuDNN、Torch、Transformers 版本
-
-### 13.3 稀疏模型存储说明
-
-Wanda/SparseGPT 输出仍是 Hugging Face dense tensor 文件，其中被剪枝权重置零。物理 checkpoint 文件不一定缩小；报告同时给出真实目录大小和按非零率估算的有效稀疏存储/FLOPs，不能把理论稀疏收益当成实际压缩文件大小。
-
-### 13.4 历史结果
-
-`docs/` 中保留 H20 诊断、严格协议状态和完成审计说明。历史 H20 数字不是最终 RTX 4090 验收结果，最终交付必须在目标 4090 机器上重新运行完整矩阵。
-
-## 14. 旧版 LLMCBench 脚本
-
-仓库根目录中的 `evaluate_mmlu.py`、`evaluate_ppl.py`、`evaluate_advglue.py` 等为原始 LLMCBench 兼容脚本。当前端侧项目应优先使用：
-
-```text
-python -m edge_benchmark accuracy
-python -m edge_benchmark deploy
-python -m edge_benchmark resource
-python -m edge_benchmark pipeline
-```
-
-以及本 README 中的三套 4090 bootstrap 脚本。
-
-## 15. 许可证与原始项目
-
-本仓库保留原 LLMCBench 许可证，详见 [LICENSE](LICENSE)。
-
-原论文：
-
-```bibtex
-@article{llmcbench2024,
-  title={LLMCBench: Benchmarking Large Language Model Compression for Efficient Deployment},
-  year={2024}
-}
 ```

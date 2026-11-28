@@ -6,7 +6,14 @@ import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from verify_edge_env import _weight_status
+try:
+    from tools.verify_edge_env import _weight_status
+except ModuleNotFoundError:
+    from verify_edge_env import _weight_status
+
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+RUNTIME_ROOT = Path(os.environ.get("LLMCBENCH_ROOT", PROJECT_ROOT / ".llmcbench")).expanduser()
 
 
 DEFAULT_REPOS = {
@@ -350,7 +357,7 @@ def prepare(args: argparse.Namespace) -> Dict:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Prepare precompressed checkpoints and precompressed_paths config entries.")
     parser.add_argument("--config", default="configs/edge_4090_matrix.json")
-    parser.add_argument("--local-root", default="/data/models/precompressed")
+    parser.add_argument("--local-root", default=str(RUNTIME_ROOT / "models" / "precompressed"))
     parser.add_argument("--output-config", default=None, help="Optional path for a config copy with precompressed_paths updated.")
     parser.add_argument(
         "--write-dry-run-config",

@@ -2299,7 +2299,6 @@ def run_checks(args: argparse.Namespace) -> Dict:
                 "-c",
                 "from pathlib import Path; "
                 "text=Path('tools/export_edge_portable_bundle.py').read_text(); "
-                "readme=Path('README.md').read_text(); "
                 "goal=Path('tools/build_goal_audit.py').read_text(); "
                 "assert 'PORTABLE_PATHS' in text; "
                 "assert 'PORTABLE_BUNDLE_MANIFEST.json' in text; "
@@ -2308,12 +2307,6 @@ def run_checks(args: argparse.Namespace) -> Dict:
                 "assert 'tarfile.open' in text; "
                 "assert '--archive <llmcbench_edge_portable.tar.gz>' in text; "
                 "assert 'scripts/init_edge_storage.sh' in text; "
-                "assert 'tools/export_edge_portable_bundle.py' in readme; "
-                "assert 'tools/verify_edge_portable_bundle.py' in readme; "
-                "assert '### 10.1 可选：导出代码便携包' in readme; "
-                "assert '--archive .llmcbench/portable/llmcbench_edge_portable.tar.gz' in readme; "
-                "assert '--require-clean-code' in readme; "
-                "assert '--require-commit \"$(git rev-parse HEAD)\"' in readme; "
                 "assert 'scripts/init_edge_storage.sh' in Path('tools/verify_edge_portable_bundle.py').read_text(); "
                 "assert 'tools/build_edge_handoff_manifest.py' in Path('tools/verify_edge_portable_bundle.py').read_text(); "
                 "assert 'tools/build_goal_audit.py' in Path('tools/verify_edge_portable_bundle.py').read_text(); "
@@ -2324,7 +2317,6 @@ def run_checks(args: argparse.Namespace) -> Dict:
                 "assert 'tools/validate_edge_results.py' in Path('tools/verify_edge_portable_bundle.py').read_text(); "
                 "assert 'require_clean_code' in Path('tools/verify_edge_portable_bundle.py').read_text(); "
                 "assert 'require_commit' in Path('tools/verify_edge_portable_bundle.py').read_text(); "
-                "assert 'llmcbench_edge_portable.tar.gz' in readme; "
                 "assert 'portable_bundle' in goal and 'tools/export_edge_portable_bundle.py' in goal; "
                 "assert 'portable_bundle_verify' in goal and 'tools/verify_edge_portable_bundle.py' in goal; "
                 "assert 'results_bundle_verify' in goal and 'tools/verify_edge_results_bundle.py' in goal",
@@ -2342,7 +2334,6 @@ def run_checks(args: argparse.Namespace) -> Dict:
                 "required=['edge_target_paths_report.json','edge_results_bundle.tar.gz','edge_results_bundle_verify.json','edge_delivery_verify.json','completion_audit.json','target_readiness.json']; "
                 "assert all(name in readme for name in required); "
                 "assert '最终一致性裁决' in readme; "
-                "assert '文件缺失、大小不符或 SHA256 不一致' in readme; "
                 "assert 'output root, `edge_results_bundle/` directory and `edge_results_bundle.tar.gz` archive' in audit; assert 'edge_target_paths_report.json' in audit; "
                 "assert 'stale bundle directories or stale tarballs are rejected' in audit; "
                 "assert 'Goal audit matrix completion' in audit; "
@@ -3362,10 +3353,7 @@ def run_checks(args: argparse.Namespace) -> Dict:
                 "assert 'DEPLOYMENT_MEMORY_LIMIT_GB=\"${DEPLOYMENT_MEMORY_LIMIT_GB:-24}\"' in d; "
                 "assert '--deployment-memory-limit-gb \"${DEPLOYMENT_MEMORY_LIMIT_GB}\"' in d; "
                 "readme=Path('README.md').read_text(); "
-                "assert '## 9. 单独运行某个评测工具' in readme; "
-                "assert 'HF_ENDPOINT=https://hf-mirror.com' in readme; "
-                "assert 'MIN_FREE_GPU_MEMORY_GB=20' in readme; "
-                "assert \"MAX_MEMORY='0:22GiB,cpu:120GiB'\" in readme",
+                "assert '## 9. 单独运行某个评测工具' in readme",
             ],
         ),
         (
@@ -3413,12 +3401,15 @@ def run_checks(args: argparse.Namespace) -> Dict:
                 "readme=Path('README.md').read_text(); "
                 "data_pos=readme.index('python scripts/prepare_4090_datasets.py'); "
                 "model_pos=readme.index('bash scripts/prepare_4090_models.sh'); "
-                "dry_run_pos=readme.index('DRY_RUN=1', model_pos); "
-                "preflight_pos=readme.index('python tools/run_edge_preflight.py'); "
-                "full_run_pos=readme.rindex('bash scripts/run_edge_4090_full.sh'); "
-                "assert data_pos < model_pos < dry_run_pos < preflight_pos < full_run_pos; "
+                "run_pos=readme.rindex('bash scripts/run_edge_4090_full.sh'); "
+                "assert data_pos < model_pos < run_pos; "
                 "assert '.llmcbench/outputs/llmcbench_edge_4090/edge_4090_prepared_models.json' in readme; "
-                "assert '--fail-on-blocked-methods' in readme and '--fail-on-quant-runtime' in readme; "
+                "assert '## 8. 运行命令' in readme; "
+                "run_section=readme[readme.index('## 8. 运行命令'):readme.index('## 9.')]; "
+                "assert 'CHECK_QUANT_RUNTIME=1' not in run_section and 'tee ' not in run_section; "
+                "wrapper=Path('scripts/run_edge_4090_full.sh').read_text(); "
+                "assert 'CHECK_QUANT_RUNTIME=\"${CHECK_QUANT_RUNTIME:-1}\"' in wrapper; "
+                "assert 'FAIL_ON_QUANT_RUNTIME=\"${FAIL_ON_QUANT_RUNTIME:-1}\"' in wrapper; "
                 "audit=Path('docs/COMPLETION_AUDIT.md').read_text(); "
                 "assert '--require-prewarm-report' in audit and '--require-target-readiness-report' in audit",
             ],
@@ -3457,6 +3448,48 @@ def run_checks(args: argparse.Namespace) -> Dict:
             ],
         ),
         ("full_4090_script", ["bash", "-n", "scripts/run_edge_4090_full.sh"]),
+        (
+            "full_4090_single_command_defaults",
+            [
+                sys.executable,
+                "-c",
+                "from pathlib import Path; text=Path('scripts/run_edge_4090_full.sh').read_text(); "
+                "assert 'CONFIG=\"${CONFIG:-${RUNTIME_ROOT}/outputs/llmcbench_edge_4090/edge_4090_prepared_models.json}\"' in text; "
+                "assert 'CHECK_OPTIONAL_BACKEND_RESOLUTION=\"${CHECK_OPTIONAL_BACKEND_RESOLUTION:-1}\"' in text; "
+                "assert 'FAIL_ON_OPTIONAL_BACKEND_RESOLUTION=\"${FAIL_ON_OPTIONAL_BACKEND_RESOLUTION:-1}\"' in text; "
+                "assert 'CHECK_QUANT_RUNTIME=\"${CHECK_QUANT_RUNTIME:-1}\"' in text; "
+                "assert 'FAIL_ON_QUANT_RUNTIME=\"${FAIL_ON_QUANT_RUNTIME:-1}\"' in text; "
+                "assert 'QUANT_RUNTIME_GENERATE=\"${QUANT_RUNTIME_GENERATE:-1}\"' in text",
+            ],
+        ),
+        (
+            "readme_chinese_heading_numbers",
+            [
+                sys.executable,
+                "-c",
+                "import re; from pathlib import Path; text=Path('README.md').read_text(); "
+                "top=[int(item) for item in re.findall(r'^## (\\d+)\\. ',text,re.M)]; "
+                "assert top==list(range(1,11)), top; "
+                "assert '## 8. 运行命令' in text; "
+                "assert '### 8.' not in text",
+            ],
+        ),
+        (
+            "repository_local_precompressed_defaults",
+            [
+                sys.executable,
+                "-c",
+                "from pathlib import Path; "
+                "from tools.prepare_target_paths import build_parser as target_parser; "
+                "from tools.prepare_precompressed_assets import build_parser as precompressed_parser; "
+                "root=Path.cwd()/'.llmcbench'/'models'/'precompressed'; "
+                "assert Path(target_parser().parse_args([]).precompressed_model_root)==root; "
+                "assert Path(precompressed_parser().parse_args([]).local_root)==root; "
+                "wrapper=Path('scripts/run_edge_4090_full.sh').read_text(); "
+                "assert 'PRECOMPRESSED_LOCAL_ROOT=\"${PRECOMPRESSED_LOCAL_ROOT:-${RUNTIME_ROOT}/models/precompressed}\"' in wrapper; "
+                "assert 'PRECOMPRESSED_LOCAL_ROOT=\"${PRECOMPRESSED_LOCAL_ROOT:-/data/models/precompressed}\"' not in wrapper",
+            ],
+        ),
         ("prepare_4090_models_script", ["bash", "-n", "scripts/prepare_4090_models.sh"]),
         (
             "prepare_4090_models_qwen3_gptq_download_only",
@@ -3692,7 +3725,7 @@ def run_checks(args: argparse.Namespace) -> Dict:
                 "assert 'Python 3.10' in readme; "
                 "assert 'CUDA 12.4' in readme; "
                 "assert 'constraints-cu124.txt' in readme; "
-                "assert '## 14. 旧版 LLMCBench 脚本' in readme",
+                "assert 'python -m edge_benchmark accuracy --help' in readme",
             ],
         ),
         (
@@ -4457,7 +4490,7 @@ def run_checks(args: argparse.Namespace) -> Dict:
             [
                 "bash",
                 "-c",
-                "DRY_RUN=1 RUN_PREPARE=0 RUN_METADATA_PREPARE=0 CHECK_HF_ACCESS=0 CHECK_MODEL_FORWARD=0 RUN_PREWARM=0 CONFIG=configs/edge_4090_matrix.json bash scripts/run_edge_4090_full.sh",
+                "DRY_RUN=1 RUN_PREPARE=0 RUN_METADATA_PREPARE=0 CHECK_HF_ACCESS=0 CHECK_MODEL_FORWARD=0 RUN_PREWARM=0 CHECK_OPTIONAL_BACKEND_RESOLUTION=0 CHECK_QUANT_RUNTIME=0 CONFIG=configs/edge_4090_matrix.json bash scripts/run_edge_4090_full.sh",
             ],
         ),
         (
@@ -4480,7 +4513,7 @@ def run_checks(args: argparse.Namespace) -> Dict:
                 "bash",
                 "-c",
                 "rm -rf /tmp/llmcbench_edge_4090_prepare_dryrun; "
-                "DRY_RUN=1 RUN_PREPARE=0 RUN_METADATA_PREPARE=1 CHECK_HF_ACCESS=0 CHECK_MODEL_FORWARD=0 RUN_PREWARM=0 DRY_RUN_OUTPUT_ROOT=/tmp/llmcbench_edge_4090_prepare_dryrun CONFIG=configs/edge_4090_matrix.json bash scripts/run_edge_4090_full.sh >/tmp/llmcbench_edge_4090_prepare_dryrun.log && "
+                "DRY_RUN=1 RUN_PREPARE=0 RUN_METADATA_PREPARE=1 CHECK_HF_ACCESS=0 CHECK_MODEL_FORWARD=0 RUN_PREWARM=0 CHECK_OPTIONAL_BACKEND_RESOLUTION=0 CHECK_QUANT_RUNTIME=0 DRY_RUN_OUTPUT_ROOT=/tmp/llmcbench_edge_4090_prepare_dryrun CONFIG=configs/edge_4090_matrix.json bash scripts/run_edge_4090_full.sh >/tmp/llmcbench_edge_4090_prepare_dryrun.log && "
                 "python3 - <<'PY'\n"
                 "import json\n"
                 "from pathlib import Path\n"
@@ -4537,7 +4570,8 @@ def run_checks(args: argparse.Namespace) -> Dict:
                 "DRY_RUN=1 RUN_PRECOMPRESSED_PREPARE=1 PRECOMPRESSED_MODELS=LLaMA3-8B "
                 "PRECOMPRESSED_METHODS=omniquant PRECOMPRESSED_METADATA_ONLY=1 "
                 "PRECOMPRESSED_REPOS='LLaMA3-8B:omniquant=compressa-ai/Saiga-Llama-3-8B-OmniQuant' "
-                "CHECK_HF_ACCESS=0 CHECK_MODEL_FORWARD=0 RUN_PREWARM=0 "
+                "CHECK_HF_ACCESS=0 CHECK_MODEL_FORWARD=0 RUN_PREWARM=0 CHECK_OPTIONAL_BACKEND_RESOLUTION=0 CHECK_QUANT_RUNTIME=0 "
+                "LLMCBENCH_ROOT=/tmp/llmcbench_edge_4090_precompressed_dryrun/runtime "
                 "DRY_RUN_OUTPUT_ROOT=/tmp/llmcbench_edge_4090_precompressed_dryrun "
                 "CONFIG=configs/edge_4090_matrix.json bash scripts/run_edge_4090_full.sh >/tmp/llmcbench_edge_4090_precompressed_dryrun.log && "
                 "python3 - <<'PY'\n"
@@ -4547,7 +4581,7 @@ def run_checks(args: argparse.Namespace) -> Dict:
                 "cfg=json.loads((root/'edge_matrix_with_precompressed.json').read_text())\n"
                 "assert cfg['defaults']['output_root'] == '/data/outputs/llmcbench_edge_4090'\n"
                 "path=cfg['precompressed_paths']['LLaMA3-8B']['omniquant']\n"
-                "assert path == '/data/models/precompressed/LLaMA3-8B-omniquant'\n"
+                "assert path == str(root/'runtime'/'models'/'precompressed'/'LLaMA3-8B-omniquant')\n"
                 "prepare=json.loads((root/'edge_prepare_precompressed_report.json').read_text())\n"
                 "assert prepare['items'][0]['repo'] == 'compressa-ai/Saiga-Llama-3-8B-OmniQuant'\n"
                 "manifest=json.loads((root/'edge_handoff_manifest.json').read_text())\n"

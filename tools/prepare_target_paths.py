@@ -10,6 +10,10 @@ except ModuleNotFoundError:
     from prepare_edge_assets import DEFAULT_PROMPTS, calibration_seed_texts
 
 
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+RUNTIME_ROOT = Path(os.environ.get("LLMCBENCH_ROOT", PROJECT_ROOT / ".llmcbench")).expanduser()
+
+
 DIRECTORY_DEFAULT_KEYS = [
     "hf_cache_dir",
     "data_dir",
@@ -195,8 +199,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--output-root", default="")
     parser.add_argument("--calibration-file", default="")
     parser.add_argument("--prompt-file", default="")
-    parser.add_argument("--model-root", default="/data/models")
-    parser.add_argument("--precompressed-model-root", default="/data/models/precompressed")
+    parser.add_argument("--model-root", default=str(RUNTIME_ROOT / "models"))
+    parser.add_argument("--precompressed-model-root", default=str(RUNTIME_ROOT / "models" / "precompressed"))
     return parser
 
 
