@@ -140,6 +140,7 @@ def _metric_table(deployment: Dict, resource: Dict, sections: set[str]) -> str:
     if "deployment" in sections:
         metrics.extend(
             [
+                ("每条输出长度", deployment.get("max_new_tokens"), "tokens/prompt"),
                 ("推理速度", deployment.get("tokens_per_second"), "tokens/s"),
                 ("峰值显存", deployment.get("deployment_memory_measured_peak_gb"), "GB"),
             ]

@@ -3612,6 +3612,18 @@ def run_checks(args: argparse.Namespace) -> Dict:
             ],
         ),
         (
+            "deployment_uses_fixed_generation_length",
+            [
+                sys.executable,
+                "-c",
+                "from edge_benchmark.cli import _greedy_generation_kwargs; from pathlib import Path; "
+                "T=type('T',(),{'eos_token_id':2}); kwargs=_greedy_generation_kwargs(T(),128); "
+                "assert kwargs['min_new_tokens']==128 and kwargs['max_new_tokens']==128; "
+                "text=Path('edge_benchmark/cli.py').read_text(); assert 'expected_generated_tokens' in text; "
+                "readme=Path('README.md').read_text(); assert 'min_new_tokens=max_new_tokens=128' in readme; assert '--rerun' in readme",
+            ],
+        ),
+        (
             "full_4090_final_audit_assert",
             [
                 sys.executable,

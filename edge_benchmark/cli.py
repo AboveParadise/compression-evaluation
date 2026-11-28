@@ -819,6 +819,7 @@ def _first_model_device(model) -> torch.device:
 def _greedy_generation_kwargs(tokenizer, max_new_tokens: int) -> Dict:
     return {
         "max_new_tokens": max_new_tokens,
+        "min_new_tokens": max_new_tokens,
         "do_sample": False,
         "temperature": None,
         "top_p": None,
@@ -957,6 +958,13 @@ def run_deploy(args: argparse.Namespace) -> None:
         torch.cuda.synchronize()
     elapsed = time.perf_counter() - started_at
 
+    expected_generated_tokens = args.max_new_tokens * len(prompts) * args.repeat
+    if generated_tokens != expected_generated_tokens:
+        raise RuntimeError(
+            "Fixed-length deployment generation produced an unexpected token count: "
+            f"actual={generated_tokens}, expected={expected_generated_tokens}."
+        )
+
     peak_allocated = torch.cuda.max_memory_allocated() if torch.cuda.is_available() else 0
     peak_reserved = torch.cuda.max_memory_reserved() if torch.cuda.is_available() else 0
     payload = {
@@ -975,10 +983,12 @@ def run_deploy(args: argparse.Namespace) -> None:
         "prompt_count": len(prompts),
         "input_length": args.input_length,
         "max_new_tokens": args.max_new_tokens,
+        "min_new_tokens": args.max_new_tokens,
         "warmup": args.warmup,
         "repeat": args.repeat,
         "input_tokens": sum(int(encoded["input_ids"].numel()) for encoded in encoded_batches),
         "generated_tokens": generated_tokens,
+        "expected_generated_tokens": expected_generated_tokens,
         "elapsed_seconds": elapsed,
         "tokens_per_second": generated_tokens / elapsed if elapsed > 0 else None,
         "peak_memory_allocated_gb": peak_allocated / (1024**3),
