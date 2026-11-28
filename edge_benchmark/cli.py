@@ -957,7 +957,8 @@ def _generation_inputs(encoded: Dict[str, torch.Tensor], model) -> Dict[str, tor
 @torch.no_grad()
 def run_deploy(args: argparse.Namespace, runtime: Optional[Dict] = None) -> None:
     _apply_cuda_default_max_memory(args)
-    _check_gpu_memory_budget(args)
+    if not runtime or "model" not in runtime:
+        _check_gpu_memory_budget(args)
     env = _configure_hf_cache(args.cache_dir, None)
     if args.hf_endpoint:
         os.environ["HF_ENDPOINT"] = args.hf_endpoint
@@ -1044,7 +1045,8 @@ def run_deploy(args: argparse.Namespace, runtime: Optional[Dict] = None) -> None
 
 def run_resource(args: argparse.Namespace, runtime: Optional[Dict] = None) -> None:
     _apply_cuda_default_max_memory(args)
-    _check_gpu_memory_budget(args)
+    if not runtime or "model" not in runtime:
+        _check_gpu_memory_budget(args)
     env = _configure_hf_cache(args.cache_dir, None)
     if args.hf_endpoint:
         os.environ["HF_ENDPOINT"] = args.hf_endpoint

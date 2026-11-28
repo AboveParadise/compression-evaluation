@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import unicodedata
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -90,17 +91,28 @@ def _render_table(headers: Sequence[str], rows: Iterable[Sequence[object]]) -> s
     if not rendered_rows:
         return ""
     widths = [
-        max(len(str(header)), *(len(row[index]) for row in rendered_rows))
+        max(_display_width(str(header)), *(_display_width(row[index]) for row in rendered_rows))
         for index, header in enumerate(headers)
     ]
 
     def line(values: Sequence[object]) -> str:
         return "| " + " | ".join(
-            str(value).ljust(widths[index]) for index, value in enumerate(values)
+            _display_ljust(str(value), widths[index]) for index, value in enumerate(values)
         ) + " |"
 
     separator = "|-" + "-|-".join("-" * width for width in widths) + "-|"
     return "\n".join([line(headers), separator, *(line(row) for row in rendered_rows)])
+
+
+def _display_width(value: str) -> int:
+    return sum(
+        0 if unicodedata.combining(character) else 2 if unicodedata.east_asian_width(character) in {"W", "F"} else 1
+        for character in value
+    )
+
+
+def _display_ljust(value: str, width: int) -> str:
+    return value + " " * max(width - _display_width(value), 0)
 
 
 def _accuracy_table(accuracy: Dict) -> str:

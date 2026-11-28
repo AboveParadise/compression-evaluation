@@ -3606,6 +3606,27 @@ def run_checks(args: argparse.Namespace) -> Dict:
             ],
         ),
         (
+            "shared_model_skips_duplicate_free_memory_guard",
+            [
+                sys.executable,
+                "-c",
+                "from pathlib import Path; text=Path('edge_benchmark/cli.py').read_text(); "
+                "assert text.count('if not runtime or \"model\" not in runtime:') >= 2; "
+                "assert 'run_deploy(deploy_args, shared_runtime)' in text; assert 'run_resource(resource_args, shared_runtime)' in text",
+            ],
+        ),
+        (
+            "console_tables_align_cjk_columns",
+            [
+                sys.executable,
+                "-c",
+                "from edge_benchmark.console_report import _display_width,_render_table; "
+                "table=_render_table(['指标','结果','单位'],[['每条输出长度','128','tokens/prompt'],['推理速度','34.7902','tokens/s'],['峰值显存','16.0723','GB']]); "
+                "lines=table.splitlines(); separators=[_display_width(line[:line.index('|',2)]) for line in lines if not line.startswith('|-')]; "
+                "assert _display_width('每条输出长度')==12; assert len(set(separators))==1, table",
+            ],
+        ),
+        (
             "resource_failure_is_automatically_retryable",
             [
                 sys.executable,
