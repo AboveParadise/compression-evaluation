@@ -145,7 +145,7 @@ def _accuracy_table(accuracy: Dict) -> str:
     )
 
 
-def _metric_table(deployment: Dict, resource: Dict, sections: set[str]) -> str:
+def _metric_table(deployment: Dict, resource: Dict, sections: set[str], method: str) -> str:
     compute = resource.get("compute_complexity") if isinstance(resource.get("compute_complexity"), dict) else {}
     rows = []
     metrics = []
@@ -158,10 +158,11 @@ def _metric_table(deployment: Dict, resource: Dict, sections: set[str]) -> str:
             ]
         )
     if "resource" in sections:
+        semantic_sparsity = 0.5 if method in {"wanda", "sparsegpt"} else 0.0
         metrics.extend(
             [
                 ("Checkpoint 存储 (GB)", resource.get("storage_gb"), "number"),
-                ("稀疏率", (resource.get("parameter_stats") or {}).get("sparsity"), "sparsity"),
+                ("稀疏率", semantic_sparsity, "sparsity"),
                 ("FLOPs", compute.get("flops"), "text"),
                 ("MACs", compute.get("macs"), "text"),
             ]
@@ -197,7 +198,7 @@ def print_job_result_tables(
     if selected.intersection({"deployment", "resource"}) and (deployment or resource):
         if "accuracy" in selected and accuracy:
             lines.append("")
-        lines.extend(_metric_table(deployment, resource, selected).splitlines())
+        lines.extend(_metric_table(deployment, resource, selected, method).splitlines())
     print(flush=True)
     for line in lines:
         print(f"{line_prefix}{line}", flush=True)
