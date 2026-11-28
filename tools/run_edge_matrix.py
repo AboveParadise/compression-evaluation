@@ -676,7 +676,7 @@ def run_matrix(args: argparse.Namespace) -> None:
             summary_path = output_root / "summary.json"
             log_path = output_root / "job.log"
             retry_failed_accuracy = False
-            if summary_path.exists() and not args.force:
+            if summary_path.exists() and not args.force and not args.rerun:
                 missing_existing = _missing_pipeline_artifacts(output_root)
                 if missing_existing:
                     retry_failed_accuracy = all(
@@ -717,7 +717,9 @@ def run_matrix(args: argparse.Namespace) -> None:
             env = _build_env(job_defaults, model, method, output_root, precompressed_path)
             if args.force:
                 env["OVERWRITE_COMPRESSED"] = "1"
-            if retry_failed_accuracy or (
+            if args.rerun:
+                env["RERUN_EVALUATION"] = "1"
+            if args.rerun or retry_failed_accuracy or (
                 not summary_path.exists() and (output_root / "compression.json").is_file()
             ):
                 env["REUSE_EXISTING_COMPRESSED"] = "1"
@@ -815,7 +817,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--only-method", action="append", default=[], help="Repeatable method filter.")
     parser.add_argument("--output-root", default=None)
     parser.add_argument("--cuda-visible-devices", default=None)
-    parser.add_argument("--force", action="store_true", help="Re-run even if summary.json exists.")
+    parser.add_argument("--rerun", action="store_true", help="Re-run evaluation while reusing the existing compressed checkpoint.")
+    parser.add_argument("--force", action="store_true", help="Re-run and overwrite the compressed checkpoint.")
     parser.add_argument("--stop-on-error", action="store_true")
     parser.add_argument("--finalize", action="store_true", help="After matrix execution, collect, validate and render final result artifacts.")
     parser.add_argument("--finalize-only", action="store_true", help="Skip matrix execution and only collect, validate and render existing outputs.")

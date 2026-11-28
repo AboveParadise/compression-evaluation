@@ -625,7 +625,7 @@ def _run_split_accuracy(args: argparse.Namespace, model_path: str, output_root: 
     existing_payloads = {}
     for task in tasks:
         task_output = output_root / "accuracy_tasks" / f"{task}.json"
-        if task_output.is_file():
+        if task_output.is_file() and os.environ.get("RERUN_EVALUATION") != "1":
             try:
                 candidate = json.loads(task_output.read_text(encoding="utf-8"))
                 if isinstance(candidate.get("results"), dict) and candidate["results"]:

@@ -3600,6 +3600,18 @@ def run_checks(args: argparse.Namespace) -> Dict:
             ],
         ),
         (
+            "rerun_reuses_compression_and_recomputes_metrics",
+            [
+                sys.executable,
+                "-c",
+                "from pathlib import Path; matrix=Path('tools/run_edge_matrix.py').read_text(); cli=Path('edge_benchmark/cli.py').read_text(); entry=Path('tools/run_edge_4090.py').read_text(); "
+                "assert 'parser.add_argument(\"--rerun\"' in matrix and 'parser.add_argument(\"--rerun\"' in entry; "
+                "assert 'env[\"RERUN_EVALUATION\"] = \"1\"' in matrix; "
+                "assert 'env[\"REUSE_EXISTING_COMPRESSED\"] = \"1\"' in matrix; "
+                "assert 'os.environ.get(\"RERUN_EVALUATION\") != \"1\"' in cli",
+            ],
+        ),
+        (
             "full_4090_final_audit_assert",
             [
                 sys.executable,

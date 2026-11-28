@@ -23,6 +23,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default=str(DEFAULT_CONFIG))
     parser.add_argument("--cuda-visible-devices", default="0")
+    parser.add_argument("--rerun", action="store_true", help="Re-run all evaluations without recompressing models.")
     args = parser.parse_args()
     config = Path(args.config).expanduser()
     if not config.is_file():
@@ -30,16 +31,17 @@ def main() -> None:
             f"缺少已准备模型配置：{config}\n"
             "请先运行：bash scripts/prepare_4090_models.sh"
         )
-    matrix_args = build_matrix_parser().parse_args(
-        [
-            "--config",
-            str(config),
-            "--cuda-visible-devices",
-            args.cuda_visible_devices,
-            "--stop-on-error",
-            "--finalize",
-        ]
-    )
+    matrix_command = [
+        "--config",
+        str(config),
+        "--cuda-visible-devices",
+        args.cuda_visible_devices,
+        "--stop-on-error",
+        "--finalize",
+    ]
+    if args.rerun:
+        matrix_command.append("--rerun")
+    matrix_args = build_matrix_parser().parse_args(matrix_command)
     run_matrix(matrix_args)
 
 

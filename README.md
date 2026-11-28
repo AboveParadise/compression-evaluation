@@ -48,6 +48,12 @@
 
 完整数据准备共生成 62 个可离线重载的数据配置。
 
+### 1.4 部署与资源指标口径
+
+- `tokens/s`：完成 warmup 后，对正式 `repeat` 轮生成的 token 总数除以 CUDA 同步后的生成耗时；不包含模型加载、tokenization 和 warmup。
+- 峰值显存：正式生成阶段由 PyTorch CUDA allocator 记录的 `max(max_memory_allocated, max_memory_reserved)`；包含常驻模型权重和生成时 KV cache，不包含压缩过程与模型加载瞬时峰值。
+- `FLOPs/MACs`：优先使用 calflops 对 batch 1、配置序列长度进行统计；不可用时依据模型 config 估算。`MACs = FLOPs / 2`。Wanda/SparseGPT 的 JSON 还记录按非零率折算的近似有效 FLOPs。
+
 ## 2. 标准硬件与软件环境
 
 ### 2.1 推荐硬件
@@ -251,6 +257,12 @@ bash scripts/run_edge_4090_full.sh
 ```
 
 脚本默认读取已准备好的模型配置，直接运行两模型的评测矩阵，不再先执行 optional backend resolution、数据预热或整套 preflight。GPU 评测在同一 Python 进程内严格串行执行，每个 checkpoint 只加载一次模型，再依次完成五个精度任务。终端顺序显示当前模型、当前指标、模型加载进度、当前任务、该任务的真实 lm-eval 进度，以及最终 harness 风格结果表；完整 JSON 仅写入结果文件。
+
+再次运行默认命令会直接显示并跳过已有完整结果；只重新评测、不重新压缩模型时运行：
+
+```bash
+bash scripts/run_edge_4090_full.sh --rerun
+```
 
 
 ## 6. 单独运行某个评测工具
