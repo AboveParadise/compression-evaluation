@@ -3584,9 +3584,37 @@ def run_checks(args: argparse.Namespace) -> Dict:
                 "-c",
                 "from pathlib import Path; cli=Path('edge_benchmark/cli.py').read_text(); matrix=Path('tools/run_edge_matrix.py').read_text(); standalone=Path('tools/run_edge_standalone.py').read_text(); "
                 "assert '_run_lm_eval_subprocess' not in cli and 'lm_eval_subprocess' not in cli; "
-                "assert '_build_lm_eval_hflm' in cli and '_run_lm_eval_with_model' in cli; "
+                "assert '_build_lm_eval_hflm' in cli and '_run_lm_eval_with_model' in cli and 'shared_runtime' in cli; "
                 "assert 'pipeline_args.func(pipeline_args)' in matrix; "
                 "assert 'subprocess.Popen' not in standalone and 'subprocess.run' not in standalone",
+            ],
+        ),
+        (
+            "checkpoint_reuses_model_and_prints_phase_results",
+            [
+                sys.executable,
+                "-c",
+                "import contextlib,io,json,tempfile; from pathlib import Path; import edge_benchmark.cli as cli; "
+                "root=Path(tempfile.mkdtemp(prefix='llmcbench-shared-runtime-')); calls=[]; "
+                "cli._load_tokenizer=lambda *a,**k: calls.append('tokenizer') or object(); cli._load_model=lambda *a,**k: calls.append('model') or object(); "
+                "args=type('A',(),{'model_path':'/tmp/model','cache_dir':'/tmp/cache','revision':None})(); runtime={}; "
+                "cli._ensure_shared_runtime(args,runtime); cli._ensure_shared_runtime(args,runtime); assert calls==['tokenizer','model']; "
+                "source=Path('edge_benchmark/cli.py').read_text(); assert source.count('print_job_result_tables(')>=3; "
+                "assert 'run_deploy(deploy_args, shared_runtime)' in source and 'run_resource(resource_args, shared_runtime)' in source; "
+                "from tools.run_edge_matrix import _ProgressLog; log=io.StringIO(); terminal=io.StringIO(); writer=_ProgressLog(log,terminal); "
+                "writer.write('LLMCBENCH_RESULT\\t| Tasks | Value |\\n'); writer.finish(); assert '| Tasks | Value |' in terminal.getvalue()",
+            ],
+        ),
+        (
+            "resource_failure_is_automatically_retryable",
+            [
+                sys.executable,
+                "-c",
+                "import json,tempfile; from pathlib import Path; from tools.run_edge_matrix import _missing_pipeline_artifacts; "
+                "root=Path(tempfile.mkdtemp(prefix='llmcbench-resource-retry-')); "
+                "[(root/name).write_text('{}') for name in ('compression.json','accuracy.json','deployment.json','resource.json')]; "
+                "(root/'summary.json').write_text(json.dumps({'failed_steps':{'resource':{'error':'OOM'}}})); "
+                "assert _missing_pipeline_artifacts(root)==['pipeline_failed_steps:resource']",
             ],
         ),
         (

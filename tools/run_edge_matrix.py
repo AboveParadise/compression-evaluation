@@ -235,6 +235,15 @@ def _pipeline_artifacts(output_root: Path) -> List[Path]:
 
 def _missing_pipeline_artifacts(output_root: Path) -> List[str]:
     missing = [str(path) for path in _pipeline_artifacts(output_root) if not path.exists()]
+    summary_path = output_root / "summary.json"
+    if summary_path.is_file():
+        try:
+            summary = json.loads(summary_path.read_text(encoding="utf-8"))
+            failed_steps = summary.get("failed_steps") or {}
+            if isinstance(failed_steps, dict) and failed_steps:
+                missing.append("pipeline_failed_steps:" + ",".join(sorted(failed_steps)))
+        except (OSError, ValueError, TypeError):
+            missing.append(f"invalid_summary_json:{summary_path}")
     accuracy_path = output_root / "accuracy.json"
     if accuracy_path.is_file():
         try:
@@ -331,6 +340,10 @@ def _print_runtime_record(record: str, terminal=None) -> None:
     if not clean:
         return
     if clean.startswith("LLMCBENCH_PROGRESS\t"):
+        terminal.write(clean.split("\t", 1)[1] + "\n")
+        terminal.flush()
+        return
+    if clean.startswith("LLMCBENCH_RESULT\t"):
         terminal.write(clean.split("\t", 1)[1] + "\n")
         terminal.flush()
         return
@@ -676,13 +689,18 @@ def run_matrix(args: argparse.Namespace) -> None:
             summary_path = output_root / "summary.json"
             log_path = output_root / "job.log"
             retry_failed_accuracy = False
+            retry_existing_job = False
             if summary_path.exists() and not args.force and not args.rerun:
                 missing_existing = _missing_pipeline_artifacts(output_root)
                 if missing_existing:
                     retry_failed_accuracy = all(
                         item.startswith("accuracy_failed_tasks:") for item in missing_existing
                     )
-                    if retry_failed_accuracy:
+                    retry_existing_job = all(
+                        item.startswith(("accuracy_failed_tasks:", "pipeline_failed_steps:"))
+                        for item in missing_existing
+                    )
+                    if retry_existing_job:
                         pass
                     else:
                         failure = {
@@ -719,7 +737,7 @@ def run_matrix(args: argparse.Namespace) -> None:
                 env["OVERWRITE_COMPRESSED"] = "1"
             if args.rerun:
                 env["RERUN_EVALUATION"] = "1"
-            if args.rerun or retry_failed_accuracy or (
+            if args.rerun or retry_existing_job or retry_failed_accuracy or (
                 not summary_path.exists() and (output_root / "compression.json").is_file()
             ):
                 env["REUSE_EXISTING_COMPRESSED"] = "1"
@@ -758,7 +776,6 @@ def run_matrix(args: argparse.Namespace) -> None:
                         "elapsed_seconds": elapsed,
                     }
                 )
-                print_job_result_tables(output_root, model["name"], method)
             else:
                 reason = "subprocess_failed" if returncode != 0 else "missing_summary"
                 failure = {

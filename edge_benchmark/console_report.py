@@ -170,18 +170,22 @@ def print_job_result_tables(
     model_name: str,
     method: str,
     sections: Sequence[str] = ("accuracy", "deployment", "resource"),
+    line_prefix: str = "",
 ) -> None:
     selected = set(sections)
     accuracy = _load_json(job_root / "accuracy.json")
     deployment = _load_json(job_root / "deployment.json")
     resource = _load_json(job_root / "resource.json")
-    print(f"\n{model_name}（{method}）结果", flush=True)
+    lines = [f"{model_name}（{method}）结果"]
     if "accuracy" in selected and accuracy:
-        print(_accuracy_table(accuracy), flush=True)
+        lines.extend(_accuracy_table(accuracy).splitlines())
     if selected.intersection({"deployment", "resource"}) and (deployment or resource):
         if "accuracy" in selected and accuracy:
-            print(flush=True)
-        print(_metric_table(deployment, resource, selected), flush=True)
+            lines.append("")
+        lines.extend(_metric_table(deployment, resource, selected).splitlines())
+    print(flush=True)
+    for line in lines:
+        print(f"{line_prefix}{line}", flush=True)
     print(flush=True)
 
 

@@ -227,13 +227,13 @@ def run_compress(args: argparse.Namespace) -> None:
     _write_json(payload, args.output)
 
 
-def run_accuracy(args: argparse.Namespace) -> None:
+def run_accuracy(args: argparse.Namespace, runtime: Optional[Dict] = None) -> None:
     _apply_cuda_default_max_memory(args)
     _check_gpu_memory_budget(args)
     if getattr(args, "split_tasks", False):
         if not args.output:
             raise RuntimeError("--split-tasks requires --output")
-        _run_split_accuracy(args, args.model_path, Path(args.output).expanduser().parent)
+        _run_split_accuracy(args, args.model_path, Path(args.output).expanduser().parent, runtime)
         return
     if args.hf_endpoint:
         os.environ["HF_ENDPOINT"] = args.hf_endpoint
@@ -256,7 +256,7 @@ def run_accuracy(args: argparse.Namespace) -> None:
             os.environ[name] = env[name]
 
     started_at = time.time()
-    results = _run_lm_eval_inprocess(args, tasks)
+    results = _run_lm_eval_inprocess(args, tasks, runtime)
     elapsed = time.time() - started_at
     accuracy_backend = "lm_eval_inprocess"
     subprocess_error = None
@@ -285,17 +285,25 @@ def run_accuracy(args: argparse.Namespace) -> None:
     _write_json(payload, args.output)
 
 
-def _build_lm_eval_hflm(args: argparse.Namespace):
+def _ensure_shared_runtime(args: argparse.Namespace, runtime: Optional[Dict] = None) -> Dict:
+    runtime = runtime if runtime is not None else {}
+    if "tokenizer" not in runtime:
+        runtime["tokenizer"] = _load_tokenizer(args.model_path, args.cache_dir, args.revision)
+    if "model" not in runtime:
+        runtime["model"] = _load_model(args)
+    return runtime
+
+
+def _build_lm_eval_hflm(args: argparse.Namespace, runtime: Optional[Dict] = None):
     from lm_eval.models.huggingface import HFLM
 
     from .dataset_compat import apply_local_dataset_snapshot_patch
 
     apply_local_dataset_snapshot_patch()
-    tokenizer = _load_tokenizer(args.model_path, args.cache_dir, args.revision)
-    model = _load_model(args)
+    runtime = _ensure_shared_runtime(args, runtime)
     return HFLM(
-        pretrained=model,
-        tokenizer=tokenizer,
+        pretrained=runtime["model"],
+        tokenizer=runtime["tokenizer"],
         batch_size=args.batch_size,
         device=args.device,
         dtype=_lm_eval_dtype(args.dtype),
@@ -324,8 +332,8 @@ def _run_lm_eval_with_model(args: argparse.Namespace, hflm, tasks: List[str]) ->
     return raw
 
 
-def _run_lm_eval_inprocess(args: argparse.Namespace, tasks: List[str]) -> Dict:
-    hflm = _build_lm_eval_hflm(args)
+def _run_lm_eval_inprocess(args: argparse.Namespace, tasks: List[str], runtime: Optional[Dict] = None) -> Dict:
+    hflm = _build_lm_eval_hflm(args, runtime)
     return _run_lm_eval_with_model(args, hflm, tasks)
 
 
@@ -393,6 +401,8 @@ def _load_existing_pipeline_compression(output_root: Path) -> Dict:
 
 
 def run_pipeline(args: argparse.Namespace) -> None:
+    from .console_report import print_job_result_tables
+
     _apply_cuda_default_max_memory(args)
     _check_gpu_memory_budget(args)
     output_root = Path(args.output_root).expanduser()
@@ -550,19 +560,27 @@ def run_pipeline(args: argparse.Namespace) -> None:
         },
         str(output_root / "compression.json"),
     )
+    shared_runtime: Dict = {}
 
     if not args.skip_accuracy:
         _print_progress("正在评测指标：稀疏量化精度")
         if args.split_accuracy_tasks:
-            accuracy_output = _run_split_accuracy(args, compressed_model_path, output_root)
+            accuracy_output = _run_split_accuracy(args, compressed_model_path, output_root, shared_runtime)
             summary["steps"]["accuracy"] = accuracy_output
         else:
             accuracy_args = argparse.Namespace(**vars(args))
             accuracy_args.model_path = compressed_model_path
             accuracy_args.output = str(output_root / "accuracy.json")
             accuracy_args.lm_eval_output = str(output_root / "lm_eval_raw")
-            run_accuracy(accuracy_args)
+            run_accuracy(accuracy_args, shared_runtime)
             summary["steps"]["accuracy"] = accuracy_args.output
+        print_job_result_tables(
+            output_root,
+            args.model_name,
+            args.compression_method,
+            ("accuracy",),
+            line_prefix="LLMCBENCH_RESULT\t",
+        )
 
     if not args.skip_deploy:
         _print_progress("正在评测指标：部署能力")
@@ -570,14 +588,22 @@ def run_pipeline(args: argparse.Namespace) -> None:
         deploy_args.model_path = compressed_model_path
         deploy_args.output = str(output_root / "deployment.json")
         try:
-            run_deploy(deploy_args)
+            run_deploy(deploy_args, shared_runtime)
         except Exception as exc:
             _write_deployment_error(deploy_args, exc)
+            _print_progress(f"部署能力评测失败：{type(exc).__name__}: {exc}")
             summary.setdefault("failed_steps", {})["deployment"] = {
                 "error": f"{type(exc).__name__}: {exc}",
                 "output": deploy_args.output,
             }
         summary["steps"]["deployment"] = deploy_args.output
+        print_job_result_tables(
+            output_root,
+            args.model_name,
+            args.compression_method,
+            ("deployment",),
+            line_prefix="LLMCBENCH_RESULT\t",
+        )
 
     if not args.skip_resource:
         _print_progress("正在评测指标：推理资源")
@@ -585,21 +611,41 @@ def run_pipeline(args: argparse.Namespace) -> None:
         resource_args.model_path = compressed_model_path
         resource_args.output = str(output_root / "resource.json")
         try:
-            run_resource(resource_args)
+            run_resource(resource_args, shared_runtime)
         except Exception as exc:
             _write_resource_error(resource_args, exc)
+            _print_progress(f"推理资源评测失败：{type(exc).__name__}: {exc}")
             summary.setdefault("failed_steps", {})["resource"] = {
                 "error": f"{type(exc).__name__}: {exc}",
                 "output": resource_args.output,
             }
         summary["steps"]["resource"] = resource_args.output
+        print_job_result_tables(
+            output_root,
+            args.model_name,
+            args.compression_method,
+            ("resource",),
+            line_prefix="LLMCBENCH_RESULT\t",
+        )
 
     _write_json(summary, str(output_root / "summary.json"))
+    shared_runtime.clear()
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
     if summary.get("failed_steps"):
-        raise RuntimeError(f"Pipeline failed steps: {sorted(summary['failed_steps'])}")
+        raise RuntimeError(
+            "Pipeline failed steps: "
+            + json.dumps(summary["failed_steps"], ensure_ascii=False)
+        )
 
 
-def _run_split_accuracy(args: argparse.Namespace, model_path: str, output_root: Path) -> str:
+def _run_split_accuracy(
+    args: argparse.Namespace,
+    model_path: str,
+    output_root: Path,
+    runtime: Optional[Dict] = None,
+) -> str:
     tasks = _split_csv(args.tasks) if args.tasks else list(DEFAULT_ACCURACY_TASKS)
     continue_on_error = bool(getattr(args, "continue_on_accuracy_error", False))
     merged = {
@@ -651,7 +697,7 @@ def _run_split_accuracy(args: argparse.Namespace, model_path: str, output_root: 
             os.environ[name] = env[name]
 
     pending = [task for task in tasks if task not in existing_payloads]
-    hflm = _build_lm_eval_hflm(shared_args) if pending else None
+    hflm = _build_lm_eval_hflm(shared_args, runtime) if pending else None
     for task in tasks:
         task_output = output_root / "accuracy_tasks" / f"{task}.json"
         raw_output = output_root / "lm_eval_raw" / task
@@ -701,9 +747,6 @@ def _run_split_accuracy(args: argparse.Namespace, model_path: str, output_root: 
                 raise
     if hflm is not None:
         del hflm
-        gc.collect()
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
     output = output_root / "accuracy.json"
     _write_json(merged, str(output))
     if merged["failed_tasks"] and not continue_on_error:
@@ -912,7 +955,7 @@ def _generation_inputs(encoded: Dict[str, torch.Tensor], model) -> Dict[str, tor
 
 
 @torch.no_grad()
-def run_deploy(args: argparse.Namespace) -> None:
+def run_deploy(args: argparse.Namespace, runtime: Optional[Dict] = None) -> None:
     _apply_cuda_default_max_memory(args)
     _check_gpu_memory_budget(args)
     env = _configure_hf_cache(args.cache_dir, None)
@@ -920,8 +963,9 @@ def run_deploy(args: argparse.Namespace) -> None:
         os.environ["HF_ENDPOINT"] = args.hf_endpoint
     os.environ.update({k: v for k, v in env.items() if k.startswith("HF_") or k.endswith("_CACHE")})
 
-    tokenizer = _load_tokenizer(args.model_path, args.cache_dir, args.revision)
-    model = _load_model(args)
+    runtime = _ensure_shared_runtime(args, runtime)
+    tokenizer = runtime["tokenizer"]
+    model = runtime["model"]
     device = _first_model_device(model)
     prompts, prompt_source, prompt_path = _read_prompts(args.prompt, args.prompt_file)
 
@@ -998,7 +1042,7 @@ def run_deploy(args: argparse.Namespace) -> None:
     _write_json(payload, args.output)
 
 
-def run_resource(args: argparse.Namespace) -> None:
+def run_resource(args: argparse.Namespace, runtime: Optional[Dict] = None) -> None:
     _apply_cuda_default_max_memory(args)
     _check_gpu_memory_budget(args)
     env = _configure_hf_cache(args.cache_dir, None)
@@ -1010,8 +1054,9 @@ def run_resource(args: argparse.Namespace) -> None:
     load_error = None
     resource_backend = "model_load"
     try:
-        tokenizer = _load_tokenizer(args.model_path, args.cache_dir, args.revision)
-        model = _load_model(args)
+        runtime = _ensure_shared_runtime(args, runtime)
+        tokenizer = runtime["tokenizer"]
+        model = runtime["model"]
         param_stats = _parameter_stats(model, args.sparsity_sample_tensors)
         flops = _calculate_flops(model, tokenizer, args.seqlen)
     except Exception as exc:
