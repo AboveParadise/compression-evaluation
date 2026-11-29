@@ -123,6 +123,8 @@ sudo apt update
 sudo apt install -y git git-lfs build-essential python3.10 python3.10-venv python3.10-dev tmux
 ```
 
+`python3.10-dev` 是必需的系统依赖，提供 AWQ/Triton 编译使用的 `Python.h`。创建虚拟环境和安装 pip 包后，仍需确保这项系统依赖已安装。
+
 检查 GPU：
 
 ```bash
@@ -173,6 +175,24 @@ bash scripts/install_4090_environment.sh --verify-only
 ```text
 环境验证通过： 3.10.x 2.6.0+cu124 NVIDIA GeForce RTX 4090
 ```
+
+只有看到“环境验证通过”后，才继续运行评测。
+
+如果已有环境在 AWQ 评测时出现 `fatal error: Python.h: 没有那个文件或目录`（或 `Python.h: No such file or directory`），说明缺少 Python 3.10 开发头文件。在仓库目录补装并验证：
+
+```bash
+sudo apt update
+sudo apt install -y python3.10-dev
+bash scripts/install_4090_environment.sh --verify-only
+```
+
+验证通过后继续运行：
+
+```bash
+bash scripts/run_edge_4090_full.sh
+```
+
+默认运行会复用已完成的精度结果，并重新执行失败的 AWQ 部署评测。
 
 环境报告保存在：
 
@@ -253,6 +273,8 @@ bash scripts/prepare_4090_models.sh --force
 ```
 
 ## 5. 运行命令
+
+先完成第 4.4 节的环境验证，确认输出“环境验证通过”。
 
 ```bash
 bash scripts/run_edge_4090_full.sh
