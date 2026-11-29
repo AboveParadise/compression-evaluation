@@ -323,15 +323,33 @@ def _run_with_progress_output(env: Dict[str, str], log_path: Path, label: str, c
                     os.environ[key] = old_value
 
 
-def _run_pipeline_in_process(env: Dict[str, str], log_path: Path) -> int:
-    def run() -> None:
-        from edge_benchmark.cli import build_parser as build_edge_parser
-        from tools.run_edge_pipeline import build_args as build_pipeline_args
-
-        pipeline_args = build_edge_parser().parse_args(build_pipeline_args())
-        pipeline_args.func(pipeline_args)
-
-    return _run_with_progress_output(env, log_path, "edge_benchmark pipeline", run)
+def _run_pipeline_isolated(env: Dict[str, str], log_path: Path) -> int:
+    """Run one checkpoint at a time and wait for its CUDA context to exit."""
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    requested_python = env.get("PYTHON_BIN", "")
+    python = sys.executable if requested_python in {"", "python", "python3"} else requested_python
+    command = [python, "tools/run_edge_pipeline.py"]
+    with log_path.open("w", encoding="utf-8") as handle:
+        handle.write("$ sequential isolated checkpoint pipeline\n")
+        writer = _ProgressLog(handle, sys.stdout)
+        process = subprocess.Popen(
+            command,
+            cwd=Path(__file__).resolve().parents[1],
+            env=env,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            bufsize=1,
+        )
+        assert process.stdout is not None
+        while True:
+            chunk = process.stdout.read(1)
+            if chunk == "":
+                break
+            writer.write(chunk)
+        returncode = process.wait()
+        writer.finish()
+    return returncode
 
 
 def _print_runtime_record(record: str, terminal=None) -> None:
@@ -757,7 +775,7 @@ def run_matrix(args: argparse.Namespace) -> None:
                 env["EXTERNAL_COMMAND"] = command
             print(f"正在评测模型：{model['name']}（{method}）", flush=True)
             started_at = time.time()
-            returncode = _run_pipeline_in_process(env, log_path)
+            returncode = _run_pipeline_isolated(env, log_path)
             elapsed = time.time() - started_at
             log_tail = _tail_text(log_path)
             if returncode == 0 and summary_path.exists():

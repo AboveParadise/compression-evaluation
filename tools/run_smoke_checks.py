@@ -3571,21 +3571,22 @@ def run_checks(args: argparse.Namespace) -> Dict:
                 "assert all(task in text for task in ('mmlu','arc_challenge','hellaswag','piqa','winogrande')); "
                 "assert '0.5000' in text and '0.0100' in text and '12.3400' in text and '1.00 TFLOPs' in text; "
                 "matrix=Path('tools/run_edge_matrix.py').read_text(); cli=Path('edge_benchmark/cli.py').read_text(); "
-                "assert '_run_pipeline_in_process' in matrix and '_ProgressLog' in matrix and 'LLMCBENCH_PROGRESS' in matrix; "
+                "assert '_run_pipeline_isolated' in matrix and '_ProgressLog' in matrix and 'LLMCBENCH_PROGRESS' in matrix; "
                 "assert '正在评测指标：稀疏量化精度' in cli and '正在评测指标：部署能力' in cli and '正在评测指标：推理资源' in cli; "
                 "assert '正在评测任务：' in cli and 'lm_eval_inprocess_shared_model' in cli; "
                 "assert 'Loading checkpoint shards' in matrix and 'Running loglikelihood requests' in matrix",
             ],
         ),
         (
-            "gpu_evaluation_runs_in_one_process",
+            "checkpoints_are_isolated_and_strictly_sequential",
             [
                 sys.executable,
                 "-c",
                 "from pathlib import Path; cli=Path('edge_benchmark/cli.py').read_text(); matrix=Path('tools/run_edge_matrix.py').read_text(); standalone=Path('tools/run_edge_standalone.py').read_text(); "
                 "assert '_run_lm_eval_subprocess' not in cli and 'lm_eval_subprocess' not in cli; "
                 "assert '_build_lm_eval_hflm' in cli and '_run_lm_eval_with_model' in cli and 'shared_runtime' in cli; "
-                "assert 'pipeline_args.func(pipeline_args)' in matrix; "
+                "assert '_run_pipeline_isolated' in matrix and 'process.wait()' in matrix; "
+                "assert 'tools/run_edge_pipeline.py' in matrix; "
                 "assert 'subprocess.Popen' not in standalone and 'subprocess.run' not in standalone",
             ],
         ),

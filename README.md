@@ -256,7 +256,7 @@ bash scripts/prepare_4090_models.sh --force
 bash scripts/run_edge_4090_full.sh
 ```
 
-脚本默认读取已准备好的模型配置，直接运行两模型的评测矩阵，不再先执行 optional backend resolution、数据预热或整套 preflight。GPU 评测在同一 Python 进程内严格串行执行，每个 checkpoint 只加载一次模型，并在精度、部署和资源三个阶段复用。五个精度任务完成后立即显示精度表，部署完成后立即显示 tokens/s 与峰值显存，资源阶段完成后立即显示存储、稀疏率与 FLOPs/MACs；完整 JSON 仅写入结果文件。
+脚本默认读取已准备好的模型配置，直接运行两模型的评测矩阵，不再先执行 optional backend resolution、数据预热或整套 preflight。所有 checkpoint 严格串行，绝不并行占用 GPU。每个 checkpoint 使用一个独立进程，进程内部只加载一次模型并在精度、部署和资源三个阶段复用；该进程完全退出、CUDA context 释放后，才启动下一个 checkpoint。五个精度任务完成后立即显示精度表，部署完成后立即显示 tokens/s 与峰值显存，资源阶段完成后立即显示存储、稀疏率与 FLOPs/MACs；完整 JSON 仅写入结果文件。
 
 再次运行默认命令会直接显示并跳过已有完整结果；若上次中断，则复用 checkpoint 和已完成任务，从缺失任务继续。只重新评测全部指标、不重新压缩模型时运行：
 
