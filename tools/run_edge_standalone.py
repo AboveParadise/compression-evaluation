@@ -166,14 +166,20 @@ def main() -> None:
     print(f"正在评测模型：{args.model}（{args.method}）", flush=True)
     print(f"正在评测指标：{SECTION_LABELS[args.section]}", flush=True)
     command = _command(args.section, model, args.method, checkpoint, defaults, output_root)
-    from edge_benchmark.cli import build_parser as build_edge_parser
 
-    benchmark_args = build_edge_parser().parse_args(command)
+    def run() -> None:
+        from edge_benchmark.cli import build_parser as build_edge_parser
+        from edge_benchmark.runtime_cleanup import checkpoint_runtime
+
+        benchmark_args = build_edge_parser().parse_args(command)
+        with checkpoint_runtime() as runtime:
+            benchmark_args.func(benchmark_args, runtime)
+
     returncode = _run_with_progress_output(
         env,
         output_root / "job.log",
         f"edge_benchmark {args.section}",
-        lambda: benchmark_args.func(benchmark_args),
+        run,
     )
     if returncode != 0:
         raise SystemExit(returncode)

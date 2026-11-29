@@ -191,8 +191,7 @@ def build_args() -> List[str]:
 def main() -> None:
     from edge_benchmark.cli import main as edge_main
 
-    sys.argv = ["edge_benchmark", *build_args()]
-    edge_main()
+    edge_main(build_args())
 
 
 if __name__ == "__main__":

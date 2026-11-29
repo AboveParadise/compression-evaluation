@@ -1,5 +1,4 @@
 import argparse
-import gc
 import importlib
 import inspect
 import platform
@@ -19,6 +18,7 @@ from .adapted_quantization import adapted_checkpoint_metadata, is_adapted_quanti
 from .checkpoint_inspection import inspect_quantization_storage
 from .compression import run_compression
 from .runtime_compat import apply_runtime_compatibility_patches
+from .runtime_cleanup import checkpoint_runtime
 
 
 apply_runtime_compatibility_patches()
@@ -401,6 +401,11 @@ def _load_existing_pipeline_compression(output_root: Path) -> Dict:
 
 
 def run_pipeline(args: argparse.Namespace) -> None:
+    with checkpoint_runtime() as shared_runtime:
+        _run_pipeline(args, shared_runtime)
+
+
+def _run_pipeline(args: argparse.Namespace, shared_runtime: Dict) -> None:
     from .console_report import print_job_result_tables
 
     _apply_cuda_default_max_memory(args)
@@ -560,8 +565,6 @@ def run_pipeline(args: argparse.Namespace) -> None:
         },
         str(output_root / "compression.json"),
     )
-    shared_runtime: Dict = {}
-
     if not args.skip_accuracy:
         _print_progress("正在评测指标：稀疏量化精度")
         if args.split_accuracy_tasks:
@@ -629,10 +632,6 @@ def run_pipeline(args: argparse.Namespace) -> None:
         )
 
     _write_json(summary, str(output_root / "summary.json"))
-    shared_runtime.clear()
-    gc.collect()
-    if torch.cuda.is_available():
-        torch.cuda.empty_cache()
     if summary.get("failed_steps"):
         raise RuntimeError(
             "Pipeline failed steps: "
