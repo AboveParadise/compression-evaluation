@@ -3595,6 +3595,10 @@ def run_checks(args: argparse.Namespace) -> Dict:
             [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_runtime_cleanup.py"],
         ),
         (
+            "packed_checkpoint_memory_budget",
+            [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_gpu_memory.py"],
+        ),
+        (
             "native_compiler_dependencies_and_diagnostics",
             [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_native_build.py"],
         ),

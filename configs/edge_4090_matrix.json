@@ -48,6 +48,7 @@
     "desc_act": false,
     "awq_version": "GEMM",
     "min_free_gpu_memory_gb": 20,
+    "auto_quantized_memory_budget": true,
     "device_map": "auto",
     "dtype": "fp16",
     "attn_implementation": "",

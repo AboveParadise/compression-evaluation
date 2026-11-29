@@ -182,6 +182,7 @@ def _build_env(defaults: Dict, model: Dict, method: str, output_root: Path, prec
         if defaults.get("require_paper_protocol_attestation", False)
         else "0",
         "MIN_FREE_GPU_MEMORY_GB": str(defaults.get("min_free_gpu_memory_gb", 0)),
+        "AUTO_QUANTIZED_MEMORY_BUDGET": "1" if defaults.get("auto_quantized_memory_budget", True) else "0",
         "DEVICE_MAP": str(defaults.get("device_map", "auto")),
         "DTYPE": defaults.get("dtype", "fp16"),
         "ATTN_IMPLEMENTATION": defaults.get("attn_implementation", ""),
@@ -326,6 +327,8 @@ def _print_runtime_record(record: str, terminal=None) -> None:
     terminal = terminal or sys.stdout
     clean = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", record).strip()
     if not clean:
+        return
+    if clean.startswith("LLMCBENCH_GPU_MEMORY\t"):
         return
     if clean.startswith("LLMCBENCH_PROGRESS\t"):
         terminal.write(clean.split("\t", 1)[1] + "\n")

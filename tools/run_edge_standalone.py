@@ -70,6 +70,8 @@ def _base_args(section: str, model: Dict, method: str, checkpoint: str, defaults
     _append(args, "--revision", model.get("revision") or defaults.get("revision"))
     _append(args, "--max-memory", defaults.get("max_memory", "0:22GiB,cpu:120GiB"))
     _append(args, "--attn-implementation", defaults.get("attn_implementation"))
+    if defaults.get("auto_quantized_memory_budget", True):
+        args.append("--auto-quantized-memory-budget")
     return args
 
 

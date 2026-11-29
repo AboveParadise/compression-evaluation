@@ -20,6 +20,7 @@ from .compression import run_compression
 from .runtime_compat import apply_runtime_compatibility_patches
 from .runtime_cleanup import checkpoint_runtime
 from .native_build import capture_native_stderr, format_runtime_error
+from .gpu_memory import gpu_memory_snapshot, log_gpu_memory, memory_requirement
 
 
 apply_runtime_compatibility_patches()
@@ -191,20 +192,26 @@ def _runtime_metadata() -> Dict:
 
 
 def _check_gpu_memory_budget(args: argparse.Namespace) -> None:
-    required = getattr(args, "min_free_gpu_memory_gb", 0.0) or 0.0
+    budget = memory_requirement(args)
+    required = budget["required_gb"]
     if required <= 0 or not torch.cuda.is_available():
         return
-    best_free = 0.0
-    best_total = 0.0
-    for index in range(torch.cuda.device_count()):
-        free_bytes, total_bytes = torch.cuda.mem_get_info(index)
-        best_free = max(best_free, free_bytes / (1024**3))
-        best_total = max(best_total, total_bytes / (1024**3))
+    records = gpu_memory_snapshot()
+    device = str(getattr(args, "device", ""))
+    if device.startswith("cuda:") and device.split(":", 1)[1].isdigit():
+        records = [item for item in records if item["device"] == int(device.split(":", 1)[1])]
+    if not records:
+        raise RuntimeError(f"No CUDA device available for memory check: {device}")
+    best = max(records, key=lambda item: item["free_gb"])
+    best_free, best_total = best["free_gb"], best["total_gb"]
+    log_gpu_memory("before_model_load", model=getattr(args, "model_name", "unknown"), method=getattr(args, "compression_method", "unknown"), budget=budget)
     if best_free < required:
         raise RuntimeError(
             f"Insufficient free GPU memory: best_free={best_free:.2f}GB, "
             f"best_total={best_total:.2f}GB, required_free={required:.2f}GB. "
-            "Lower sequence/batch settings, free the GPU, or set --min-free-gpu-memory-gb 0 to disable this guard."
+            f"device=cuda:{best['device']}, current_process_allocated={best['allocated_gb']:.2f}GB, "
+            f"current_process_reserved={best['reserved_gb']:.2f}GB, budget_basis={budget['basis']}. "
+            "Check GPU memory owners with nvidia-smi and the before/after memory records in job.log."
         )
 
 
@@ -302,7 +309,7 @@ def _build_lm_eval_hflm(args: argparse.Namespace, runtime: Optional[Dict] = None
 
     apply_local_dataset_snapshot_patch()
     runtime = _ensure_shared_runtime(args, runtime)
-    return HFLM(
+    runtime["hflm"] = HFLM(
         pretrained=runtime["model"],
         tokenizer=runtime["tokenizer"],
         batch_size=args.batch_size,
@@ -310,6 +317,7 @@ def _build_lm_eval_hflm(args: argparse.Namespace, runtime: Optional[Dict] = None
         dtype=_lm_eval_dtype(args.dtype),
         trust_remote_code=True,
     )
+    return runtime["hflm"]
 
 
 def _run_lm_eval_with_model(args: argparse.Namespace, hflm, tasks: List[str]) -> Dict:
@@ -410,8 +418,14 @@ def _run_pipeline(args: argparse.Namespace, shared_runtime: Dict) -> None:
     from .console_report import print_job_result_tables
 
     _apply_cuda_default_max_memory(args)
-    _check_gpu_memory_budget(args)
     output_root = Path(args.output_root).expanduser()
+    reused_manifest = None
+    budget_args = args
+    if getattr(args, "reuse_existing_compressed", False):
+        reused_manifest = _load_existing_pipeline_compression(output_root)
+        budget_args = argparse.Namespace(**vars(args))
+        budget_args.model_path = reused_manifest["compressed_model_path"]
+    _check_gpu_memory_budget(budget_args)
     output_root.mkdir(parents=True, exist_ok=True)
     compressed_dir = Path(args.compressed_output_dir).expanduser() if args.compressed_output_dir else (
         output_root / "compressed" / f"{args.model_name}_{args.compression_method}"
@@ -419,7 +433,7 @@ def _run_pipeline(args: argparse.Namespace, shared_runtime: Dict) -> None:
     args.compressed_output_dir = str(compressed_dir)
 
     if getattr(args, "reuse_existing_compressed", False):
-        manifest = _load_existing_pipeline_compression(output_root)
+        manifest = reused_manifest
     elif args.use_precompressed:
         paper_protocol = getattr(args, "paper_protocol", "")
         paper_attestation = _precompressed_paper_protocol(args.model_path, paper_protocol)
@@ -1364,6 +1378,7 @@ def add_common_model_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--hf-endpoint", default=os.environ.get("HF_ENDPOINT", DEFAULT_HF_ENDPOINT), help="HF endpoint, for example https://hf-mirror.com.")
     parser.add_argument("--output", default=None, help="Write normalized benchmark JSON to this path.")
     parser.add_argument("--min-free-gpu-memory-gb", type=float, default=DEFAULT_MIN_FREE_GPU_MEMORY_GB, help="Fail early unless a visible GPU has at least this much free memory. 0 disables the guard.")
+    parser.add_argument("--auto-quantized-memory-budget", action="store_true", help="For verified local W4 GPTQ/AWQ checkpoints, use weight file size plus FP16 KV cache and 4 GiB workspace per batch, capped by the fixed minimum. Other formats retain the fixed minimum.")
 
 
 def add_compression_args(parser: argparse.ArgumentParser) -> None:
