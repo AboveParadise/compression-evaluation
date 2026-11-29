@@ -3595,6 +3595,10 @@ def run_checks(args: argparse.Namespace) -> Dict:
             [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_runtime_cleanup.py"],
         ),
         (
+            "native_compiler_dependencies_and_diagnostics",
+            [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_native_build.py"],
+        ),
+        (
             "checkpoint_reuses_model_and_prints_phase_results",
             [
                 sys.executable,

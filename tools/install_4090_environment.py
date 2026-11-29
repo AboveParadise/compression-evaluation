@@ -20,6 +20,7 @@ TORCH_PACKAGES = ("torch==2.6.0", "torchvision==0.21.0", "torchaudio==2.6.0")
 MODELSCOPE_PACKAGE = "modelscope>=1.20,<2"
 CONSTRAINTS = PROJECT_ROOT / "constraints-cu124.txt"
 REPORT = RUNTIME_ROOT / "outputs" / "llmcbench_edge_4090" / "edge_env_report.json"
+CHECK_BUILD_CODE = "from edge_benchmark.native_build import check_native_build_dependencies; check_native_build_dependencies()"
 
 
 def run(command: list[str], env: dict[str, str]) -> None:
@@ -87,16 +88,33 @@ def install(venv_python: Path, env: dict[str, str]) -> None:
 
 VERIFY_CODE = r'''
 import json
+import os
 import platform
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 import bitsandbytes
 import modelscope
 import torch
 import transformers
+import triton
+from edge_benchmark.native_build import check_native_build_dependencies
+from triton.backends.nvidia.driver import CudaUtils
 
 report = Path(sys.argv[1])
+native_build = check_native_build_dependencies()
+report.parent.mkdir(parents=True, exist_ok=True)
+previous_cache = os.environ.get("TRITON_CACHE_DIR")
+try:
+    with tempfile.TemporaryDirectory(prefix="native-build-", dir=report.parent) as cache:
+        os.environ["TRITON_CACHE_DIR"] = cache
+        CudaUtils()
+finally:
+    if previous_cache is None:
+        os.environ.pop("TRITON_CACHE_DIR", None)
+    else:
+        os.environ["TRITON_CACHE_DIR"] = previous_cache
 assert sys.version_info[:2] == (3, 10), sys.version
 assert torch.__version__.split("+", 1)[0] == "2.6.0", torch.__version__
 assert torch.version.cuda and torch.version.cuda.startswith("12."), torch.version.cuda
@@ -116,6 +134,9 @@ payload = {
     "bitsandbytes": getattr(bitsandbytes, "__version__", None),
     "modelscope": getattr(modelscope, "__version__", None),
     "transformers": transformers.__version__,
+    "triton": triton.__version__,
+    "native_build": native_build,
+    "triton_cuda_utils": "compiled_and_loaded",
     "gpu": gpu.name,
     "gpu_total_gb": gpu.total_memory / 1024**3,
 }
@@ -143,6 +164,7 @@ def main() -> None:
     venv_python = VENV_DIR / "bin" / "python3"
     if not args.verify_only:
         run([python310(), "-m", "venv", str(VENV_DIR)], env)
+        run([str(venv_python), "-c", CHECK_BUILD_CODE], env)
         install(venv_python, env)
     if not venv_python.is_file():
         raise SystemExit(f"虚拟环境不存在：{venv_python}")

@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Dict, Iterable, List
 
 from edge_benchmark.console_report import print_job_result_tables
+from edge_benchmark.native_build import capture_native_stderr
 
 
 def _load_config(path: str) -> Dict:
@@ -296,7 +297,7 @@ def _run_with_progress_output(env: Dict[str, str], log_path: Path, label: str, c
         writer = _ProgressLog(handle, sys.stdout)
         try:
             os.environ.update(env)
-            with contextlib.redirect_stdout(writer), contextlib.redirect_stderr(writer):
+            with contextlib.redirect_stdout(writer), contextlib.redirect_stderr(writer), capture_native_stderr():
                 callback()
             return 0
         except KeyboardInterrupt:
@@ -332,6 +333,12 @@ def _print_runtime_record(record: str, terminal=None) -> None:
         return
     if clean.startswith("LLMCBENCH_RESULT\t"):
         terminal.write(clean.split("\t", 1)[1] + "\n")
+        terminal.flush()
+        return
+    if any(marker in clean for marker in (
+        "error:", "cannot find -l", "undefined reference",
+    )):
+        terminal.write(clean + "\n")
         terminal.flush()
         return
     if clean.startswith("LLMCBENCH_TQDM\t"):

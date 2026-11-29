@@ -19,6 +19,7 @@ from .checkpoint_inspection import inspect_quantization_storage
 from .compression import run_compression
 from .runtime_compat import apply_runtime_compatibility_patches
 from .runtime_cleanup import checkpoint_runtime
+from .native_build import capture_native_stderr, format_runtime_error
 
 
 apply_runtime_compatibility_patches()
@@ -594,9 +595,9 @@ def _run_pipeline(args: argparse.Namespace, shared_runtime: Dict) -> None:
             run_deploy(deploy_args, shared_runtime)
         except Exception as exc:
             _write_deployment_error(deploy_args, exc)
-            _print_progress(f"部署能力评测失败：{type(exc).__name__}: {exc}")
+            _print_progress(f"部署能力评测失败：{format_runtime_error(exc)}")
             summary.setdefault("failed_steps", {})["deployment"] = {
-                "error": f"{type(exc).__name__}: {exc}",
+                "error": format_runtime_error(exc),
                 "output": deploy_args.output,
             }
         summary["steps"]["deployment"] = deploy_args.output
@@ -917,7 +918,7 @@ def _write_deployment_error(args: argparse.Namespace, exc: Exception) -> None:
         "tokens_per_second": None,
         "peak_memory_allocated_gb": None,
         "peak_memory_reserved_gb": None,
-        "deployment_error": f"{type(exc).__name__}: {exc}",
+        "deployment_error": format_runtime_error(exc),
     }
     payload.update(_deployment_memory_status(payload, getattr(args, "deployment_memory_limit_gb", 0)))
     _write_json(payload, args.output)
@@ -954,6 +955,7 @@ def _generation_inputs(encoded: Dict[str, torch.Tensor], model) -> Dict[str, tor
 
 
 @torch.no_grad()
+@capture_native_stderr()
 def run_deploy(args: argparse.Namespace, runtime: Optional[Dict] = None) -> None:
     _apply_cuda_default_max_memory(args)
     if not runtime or "model" not in runtime:

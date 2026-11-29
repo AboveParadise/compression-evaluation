@@ -120,7 +120,7 @@ export LLMCBENCH_ROOT=/mnt/nvme/llmcbench
 
 ```bash
 sudo apt update
-sudo apt install -y git git-lfs build-essential python3.10 python3.10-venv tmux
+sudo apt install -y git git-lfs build-essential python3.10 python3.10-venv python3.10-dev tmux
 ```
 
 检查 GPU：
@@ -160,16 +160,18 @@ bash scripts/install_4090_environment.sh
 
 脚本默认创建仓库本地 `.llmcbench/venv`；后续命令会自动使用该环境，不需要手动激活。
 
+安装前会检查 C 编译器和 `Python.h`，安装后会实际编译并加载 Triton 的 CUDA 驱动辅助模块。`python3.10-dev` 提供 AWQ/Triton 编译所需的 Python 头文件。
+
 验证环境：
 
 ```bash
-python -c "import torch; print(torch.__version__, torch.version.cuda, torch.backends.cudnn.version(), torch.cuda.get_device_name())"
+bash scripts/install_4090_environment.sh --verify-only
 ```
 
 预期类似：
 
 ```text
-2.6.0+cu124 12.4 9xxxx NVIDIA GeForce RTX 4090
+环境验证通过： 3.10.x 2.6.0+cu124 NVIDIA GeForce RTX 4090
 ```
 
 环境报告保存在：
