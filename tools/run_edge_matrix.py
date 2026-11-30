@@ -402,255 +402,13 @@ def _write_resolved_config(config: Dict, defaults: Dict, models: List[Dict], met
 
 
 def _finalize_outputs(args: argparse.Namespace, defaults: Dict) -> Dict:
-    output_root = Path(defaults["output_root"]).expanduser()
-    results_json = output_root / "matrix_results.json"
-    results_csv = output_root / "matrix_results.csv"
-    run_report = output_root / "matrix_run_report.json"
-    edge_report = output_root / "edge_report.md"
-    completion_audit = output_root / "completion_audit.json"
-    resolved_config = output_root / "matrix_config_resolved.json"
-    asset_audit_report = output_root / "edge_asset_audit.json"
-    preflight_report = output_root / "edge_preflight_report.json"
-    prewarm_report = output_root / "edge_prewarm_report.json"
-    handoff_manifest = output_root / "edge_handoff_manifest.json"
-    target_readiness = output_root / "target_readiness.json"
-    optional_backends_report = output_root / "edge_optional_backends_report.json"
-    quant_runtime_report = output_root / "edge_quant_runtime_report.json"
-    target_paths_report = output_root / "edge_target_paths_report.json"
-    prepare_report = output_root / "edge_prepare_assets_report.json"
-    prepare_metadata_report = output_root / "edge_prepare_metadata_report.json"
-    prepare_precompressed_report = output_root / "edge_prepare_precompressed_report.json"
-    finalize_report = output_root / "matrix_finalize_report.json"
-    if finalize_report.exists():
-        finalize_report.unlink()
+    from tools.summarize_available_results import summarize
 
-    steps = [
-        [
-            sys.executable,
-            "tools/collect_edge_results.py",
-            "--root",
-            str(output_root),
-            "--output-json",
-            str(results_json),
-            "--output-csv",
-            str(results_csv),
-        ],
-        [
-            sys.executable,
-            "tools/validate_edge_results.py",
-            "--config",
-            args.config,
-            "--results",
-            str(results_json),
-        ],
-        [
-            sys.executable,
-            "tools/render_edge_report.py",
-            "--results",
-            str(results_json),
-            "--output",
-            str(edge_report),
-        ],
-        [
-            sys.executable,
-            "tools/audit_edge_completion.py",
-            "--config",
-            args.config,
-            "--root",
-            str(output_root),
-            "--output",
-            str(completion_audit),
-        ],
-    ]
-    if config_requires_paper_protocol_validation(args.config):
-        steps.insert(
-            2,
-            [
-                sys.executable,
-                "tools/validate_paper_protocol.py",
-                "--config",
-                args.config,
-                "--results",
-                str(results_json),
-                "--require-official-checkouts",
-                "--require-base-models",
-            ],
-        )
-    validation_step = steps[1]
-    paper_validation_step = steps[2] if len(steps) == 5 else None
-    render_step = steps[-2]
-    audit_step = steps[-1]
-    target_readiness_step = [
-        sys.executable,
-        "tools/audit_target_readiness.py",
-        "--config",
-        args.config,
-        "--root",
-        str(output_root),
-        "--output",
-        str(target_readiness),
-        "--check-method-readiness",
-    ]
-    for model_name in args.only_model:
-        validation_step.extend(["--only-model", model_name])
-        audit_step.extend(["--only-model", model_name])
-        if paper_validation_step is not None:
-            paper_validation_step.extend(["--only-model", model_name])
-    for method in args.only_method:
-        validation_step.extend(["--only-method", method])
-        audit_step.extend(["--only-method", method])
-        if paper_validation_step is not None:
-            paper_validation_step.extend(["--only-method", method])
-    if args.allow_unexpected:
-        validation_step.append("--allow-unexpected")
-        audit_step.append("--allow-unexpected")
-    if args.allow_skipped_external:
-        audit_step.append("--allow-skipped-external")
-    if args.require_runtime_python_prefix:
-        audit_step.extend(["--require-runtime-python-prefix", args.require_runtime_python_prefix])
-    if args.require_runtime_gpu_name_contains:
-        audit_step.extend(["--require-runtime-gpu-name-contains", args.require_runtime_gpu_name_contains])
-    if args.require_runtime_cuda_prefix:
-        audit_step.extend(["--require-runtime-cuda-prefix", args.require_runtime_cuda_prefix])
-    if args.require_runtime_gpu_total_memory_min_gb > 0:
-        audit_step.extend(
-            [
-                "--require-runtime-gpu-total-memory-min-gb",
-                str(args.require_runtime_gpu_total_memory_min_gb),
-            ]
-        )
-    if args.require_runtime_gpu_count > 0:
-        audit_step.extend(["--require-runtime-gpu-count", str(args.require_runtime_gpu_count)])
-    if args.require_runtime_cudnn:
-        audit_step.append("--require-runtime-cudnn")
-    if args.require_runtime_torch_prefix:
-        audit_step.extend(["--require-runtime-torch-prefix", args.require_runtime_torch_prefix])
-    if args.require_runtime_transformers:
-        audit_step.append("--require-runtime-transformers")
-    if args.require_runtime_bitsandbytes:
-        audit_step.append("--require-runtime-bitsandbytes")
-    if args.require_runtime_cpu_count_min > 0:
-        audit_step.extend(["--require-runtime-cpu-count-min", str(args.require_runtime_cpu_count_min)])
-    if args.require_runtime_system_memory_min_gb > 0:
-        audit_step.extend(["--require-runtime-system-memory-min-gb", str(args.require_runtime_system_memory_min_gb)])
-    if args.require_runtime_hf_endpoint:
-        audit_step.extend(["--require-runtime-hf-endpoint", args.require_runtime_hf_endpoint])
-    if args.require_code_match:
-        audit_step.append("--require-code-match")
-    if args.require_clean_worktree:
-        audit_step.append("--require-clean-worktree")
-    if args.require_prewarm_report:
-        audit_step.append("--require-prewarm-report")
-        target_readiness_step.append("--require-prewarm")
-    if args.require_prewarm_all_models:
-        audit_step.append("--require-prewarm-all-models")
-    if args.require_asset_audit_report:
-        audit_step.append("--require-asset-audit-report")
-    if args.require_non_rotational_storage:
-        audit_step.append("--require-non-rotational-storage")
-        target_readiness_step.append("--require-non-rotational-storage")
-    if args.require_preflight_report:
-        audit_step.append("--require-preflight-report")
-    if args.require_handoff_manifest:
-        audit_step.append("--require-handoff-manifest")
-        target_readiness_step.append("--require-handoff-manifest")
-    if args.require_optional_backends_report:
-        audit_step.append("--require-optional-backends-report")
-        target_readiness_step.append("--require-optional-backends-report")
-    if args.require_quant_runtime_report:
-        audit_step.append("--require-quant-runtime-report")
-        target_readiness_step.append("--require-quant-runtime-report")
-    if args.require_target_paths_report:
-        audit_step.append("--require-target-paths-report")
-    if args.require_prepare_report:
-        audit_step.append("--require-prepare-report")
-    if args.require_prepare_metadata_report:
-        audit_step.append("--require-prepare-metadata-report")
-    if args.require_prepare_precompressed_report:
-        audit_step.append("--require-prepare-precompressed-report")
-        target_readiness_step.append("--require-prepare-precompressed-report")
-    if run_report.exists():
-        render_step.extend(["--run-report", str(run_report)])
-    if asset_audit_report.exists():
-        render_step.extend(["--asset-audit-report", str(asset_audit_report)])
-    if preflight_report.exists():
-        render_step.extend(["--preflight-report", str(preflight_report)])
-    if prewarm_report.exists():
-        render_step.extend(["--prewarm-report", str(prewarm_report)])
-    if prepare_report.exists():
-        render_step.extend(["--prepare-report", str(prepare_report)])
-    if prepare_metadata_report.exists():
-        render_step.extend(["--prepare-metadata-report", str(prepare_metadata_report)])
-    if prepare_precompressed_report.exists():
-        render_step.extend(["--prepare-precompressed-report", str(prepare_precompressed_report)])
-    if args.require_target_readiness_report:
-        final_audit_step = list(audit_step)
-        final_audit_step.append("--require-target-readiness-report")
-        steps.extend([target_readiness_step, final_audit_step])
-
-    records = []
-    for cmd in steps:
-        proc = subprocess.run(cmd, text=True, capture_output=True, check=False)
-        record = {
-            "cmd": cmd,
-            "returncode": proc.returncode,
-            "ok": proc.returncode == 0,
-            "stdout_tail": (proc.stdout or "")[-8000:],
-            "stderr_tail": (proc.stderr or "")[-8000:],
-        }
-        records.append(record)
-        if proc.returncode != 0:
-            report = {
-                "ok": False,
-                "output_root": str(output_root),
-                "results_json": str(results_json),
-                "results_csv": str(results_csv),
-                "edge_report": str(edge_report),
-                "completion_audit": str(completion_audit),
-                "edge_asset_audit": str(asset_audit_report),
-                "edge_preflight_report": str(preflight_report),
-                "edge_prewarm_report": str(prewarm_report),
-                "edge_handoff_manifest": str(handoff_manifest),
-                "target_readiness": str(target_readiness),
-                "edge_optional_backends_report": str(optional_backends_report),
-                "edge_quant_runtime_report": str(quant_runtime_report),
-                "edge_target_paths_report": str(target_paths_report),
-                "edge_prepare_assets_report": str(prepare_report),
-                "edge_prepare_metadata_report": str(prepare_metadata_report),
-                "edge_prepare_precompressed_report": str(prepare_precompressed_report),
-                "steps": records,
-            }
-            finalize_report.parent.mkdir(parents=True, exist_ok=True)
-            finalize_report.write_text(
-                json.dumps(report, ensure_ascii=False, indent=2) + "\n",
-                encoding="utf-8",
-            )
-            raise RuntimeError(json.dumps(report, ensure_ascii=False, indent=2))
-
-    report = {
-        "ok": all(item.get("ok", False) for item in records),
-        "output_root": str(output_root),
-        "results_json": str(results_json),
-        "results_csv": str(results_csv),
-        "edge_report": str(edge_report),
-        "completion_audit": str(completion_audit),
-        "edge_asset_audit": str(asset_audit_report),
-        "edge_preflight_report": str(preflight_report),
-        "edge_prewarm_report": str(prewarm_report),
-        "edge_handoff_manifest": str(handoff_manifest),
-        "target_readiness": str(target_readiness),
-        "edge_optional_backends_report": str(optional_backends_report),
-        "edge_quant_runtime_report": str(quant_runtime_report),
-        "edge_target_paths_report": str(target_paths_report),
-        "edge_prepare_assets_report": str(prepare_report),
-        "edge_prepare_metadata_report": str(prepare_metadata_report),
-        "edge_prepare_precompressed_report": str(prepare_precompressed_report),
-        "resolved_config": str(resolved_config),
-        "steps": records,
-    }
-    finalize_report.parent.mkdir(parents=True, exist_ok=True)
-    finalize_report.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    return report
+    return summarize(
+        Path(defaults["output_root"]),
+        getattr(args, "only_model", ()),
+        getattr(args, "only_method", ()),
+    )
 
 
 def run_matrix(args: argparse.Namespace) -> None:
@@ -811,17 +569,14 @@ def run_matrix(args: argparse.Namespace) -> None:
     report_path = Path(defaults["output_root"]).expanduser() / "matrix_run_report.json"
     report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    if failed:
-        raise SystemExit(1)
     if args.finalize:
         try:
             _finalize_outputs(args, defaults)
-        except RuntimeError:
-            print(
-                f"结果汇总失败，详情见 {Path(defaults['output_root']).expanduser() / 'matrix_finalize_report.json'}",
-                file=sys.stderr,
-            )
+        except OSError as exc:
+            print(f"无法写入汇总文件：{exc}", file=sys.stderr)
             raise SystemExit(1)
+    if failed:
+        raise SystemExit(1)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -834,62 +589,53 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--rerun", action="store_true", help="Re-run evaluation while reusing the existing compressed checkpoint.")
     parser.add_argument("--force", action="store_true", help="Re-run and overwrite the compressed checkpoint.")
     parser.add_argument("--stop-on-error", action="store_true")
-    parser.add_argument("--finalize", action="store_true", help="After matrix execution, collect, validate and render final result artifacts.")
-    parser.add_argument("--finalize-only", action="store_true", help="Skip matrix execution and only collect, validate and render existing outputs.")
-    parser.add_argument("--allow-unexpected", action="store_true", help="Pass through to validate_edge_results.py during --finalize/--finalize-only.")
-    parser.add_argument("--allow-skipped-external", action="store_true", help="Pass through to audit_edge_completion.py during --finalize/--finalize-only.")
-    parser.add_argument("--require-runtime-python-prefix", default="", help="Pass through to audit_edge_completion.py.")
-    parser.add_argument("--require-runtime-gpu-name-contains", default="", help="Pass through to audit_edge_completion.py.")
-    parser.add_argument("--require-runtime-cuda-prefix", default="", help="Pass through to audit_edge_completion.py.")
-    parser.add_argument("--require-runtime-gpu-total-memory-min-gb", type=float, default=0.0, help="Pass through to audit_edge_completion.py.")
-    parser.add_argument("--require-runtime-gpu-count", type=int, default=0, help="Pass through to audit_edge_completion.py.")
-    parser.add_argument("--require-runtime-cudnn", action="store_true", help="Pass through to audit_edge_completion.py.")
-    parser.add_argument("--require-runtime-torch-prefix", default="", help="Pass through to audit_edge_completion.py.")
-    parser.add_argument("--require-runtime-transformers", action="store_true", help="Pass through to audit_edge_completion.py.")
-    parser.add_argument("--require-runtime-bitsandbytes", action="store_true", help="Pass through to audit_edge_completion.py.")
-    parser.add_argument("--require-runtime-cpu-count-min", type=int, default=0, help="Pass through to audit_edge_completion.py.")
-    parser.add_argument("--require-runtime-system-memory-min-gb", type=float, default=0.0, help="Pass through to audit_edge_completion.py.")
-    parser.add_argument("--require-runtime-hf-endpoint", default="", help="Pass through to audit_edge_completion.py.")
-    parser.add_argument("--require-code-match", action="store_true", help="Pass through to audit_edge_completion.py.")
-    parser.add_argument("--require-clean-worktree", action="store_true", help="Pass through to audit_edge_completion.py.")
-    parser.add_argument("--require-prewarm-report", action="store_true", help="Pass through to audit_edge_completion.py.")
-    parser.add_argument("--require-prewarm-all-models", action="store_true", help="Pass through to audit_edge_completion.py.")
-    parser.add_argument("--require-asset-audit-report", action="store_true", help="Pass through to audit_edge_completion.py.")
-    parser.add_argument("--require-non-rotational-storage", action="store_true", help="Pass through to audit_edge_completion.py.")
-    parser.add_argument("--require-preflight-report", action="store_true", help="Pass through to audit_edge_completion.py.")
-    parser.add_argument("--require-handoff-manifest", action="store_true", help="Pass through to audit_edge_completion.py.")
-    parser.add_argument("--require-target-readiness-report", action="store_true", help="Require and validate target_readiness.json during final completion audit.")
-    parser.add_argument("--require-optional-backends-report", action="store_true", help="Pass through to audit_edge_completion.py.")
-    parser.add_argument("--require-quant-runtime-report", action="store_true", help="Pass through to audit_edge_completion.py.")
-    parser.add_argument("--require-target-paths-report", action="store_true", help="Pass through to audit_edge_completion.py.")
-    parser.add_argument("--require-prepare-report", action="store_true", help="Pass through to audit_edge_completion.py.")
-    parser.add_argument("--require-prepare-metadata-report", action="store_true", help="Pass through to audit_edge_completion.py.")
-    parser.add_argument("--require-prepare-precompressed-report", action="store_true", help="Pass through to audit_edge_completion.py.")
+    parser.add_argument("--finalize", action="store_true", help="After matrix execution, summarize all available result artifacts.")
+    parser.add_argument("--finalize-only", action="store_true", help="Skip matrix execution and only summarize available outputs without completion gates.")
+    # Accept old launch commands; summaries no longer execute audit tools.
+    parser.add_argument("--allow-unexpected", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--allow-skipped-external", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--require-runtime-python-prefix", default="", help=argparse.SUPPRESS)
+    parser.add_argument("--require-runtime-gpu-name-contains", default="", help=argparse.SUPPRESS)
+    parser.add_argument("--require-runtime-cuda-prefix", default="", help=argparse.SUPPRESS)
+    parser.add_argument("--require-runtime-gpu-total-memory-min-gb", type=float, default=0.0, help=argparse.SUPPRESS)
+    parser.add_argument("--require-runtime-gpu-count", type=int, default=0, help=argparse.SUPPRESS)
+    parser.add_argument("--require-runtime-cudnn", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--require-runtime-torch-prefix", default="", help=argparse.SUPPRESS)
+    parser.add_argument("--require-runtime-transformers", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--require-runtime-bitsandbytes", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--require-runtime-cpu-count-min", type=int, default=0, help=argparse.SUPPRESS)
+    parser.add_argument("--require-runtime-system-memory-min-gb", type=float, default=0.0, help=argparse.SUPPRESS)
+    parser.add_argument("--require-runtime-hf-endpoint", default="", help=argparse.SUPPRESS)
+    parser.add_argument("--require-code-match", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--require-clean-worktree", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--require-prewarm-report", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--require-prewarm-all-models", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--require-asset-audit-report", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--require-non-rotational-storage", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--require-preflight-report", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--require-handoff-manifest", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--require-target-readiness-report", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--require-optional-backends-report", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--require-quant-runtime-report", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--require-target-paths-report", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--require-prepare-report", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--require-prepare-metadata-report", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--require-prepare-precompressed-report", action="store_true", help=argparse.SUPPRESS)
     return parser
 
 
 def main() -> None:
     args = build_parser().parse_args()
     if args.finalize_only:
-        _validate_paper_protocol_preflight(args)
-        config = _load_config(args.config)
-        defaults = config["defaults"]
-        if args.output_root:
-            defaults["output_root"] = args.output_root
-        if args.cuda_visible_devices:
-            defaults["cuda_visible_devices"] = args.cuda_visible_devices
-        models = _selected(config["models"], args.only_model)
-        methods = _selected_methods(config["methods"], args.only_method)
-        if not models:
-            raise SystemExit("No models selected.")
-        if not methods:
-            raise SystemExit("No methods selected.")
-        _write_resolved_config(config, defaults, models, methods, args)
-        try:
-            _finalize_outputs(args, defaults)
-        except RuntimeError as exc:
-            print(str(exc), file=sys.stderr)
-            raise SystemExit(1)
+        from tools.summarize_available_results import DEFAULT_ROOT
+
+        root = args.output_root
+        if root is None:
+            try:
+                root = _load_config(args.config)["defaults"]["output_root"]
+            except (OSError, ValueError, KeyError, TypeError):
+                root = str(DEFAULT_ROOT)
+        _finalize_outputs(args, {"output_root": root})
         return
     run_matrix(args)
 

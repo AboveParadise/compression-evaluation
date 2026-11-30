@@ -294,6 +294,16 @@ bash scripts/run_edge_4090_full.sh --rerun
 
 `--rerun` 会覆盖原有 accuracy/deployment/resource JSON 与 `job.log`，但不会改动任何压缩 checkpoint；不要用 `--force` 代替它，`--force` 包含重新生成压缩模型的语义。
 
+运行结束后直接汇总所有已保存结果，输出精度、部署能力和推理资源三张表，以及 CSV、JSON 和 Markdown 报告。缺失指标显示为 `-`，未完成或失败项标明状态；不要求所有模型和任务跑齐，也不执行一致性验证、完成性审计或 checkpoint 检查。即使部分评测失败，已有结果仍会汇总。
+
+只汇总已有结果时运行：
+
+```bash
+bash scripts/run_edge_4090_full.sh --summary-only
+```
+
+这个命令直接读取结果文件，不加载模型。没有 `summary.json` 的任务也会从已有单项结果和 `accuracy_tasks/` 中收集成绩；MMLU 子科目不全时在表中标明已完成数量。
+
 
 ## 6. 单独运行某个评测工具
 
@@ -332,13 +342,10 @@ bash scripts/run_edge_resource.sh
 | `edge_env_report.json` | Python/CUDA/cuDNN/GPU 环境报告 |
 | `edge_4090_prepared_models.json` | Base 和 12 个压缩 checkpoint 的最终矩阵配置 |
 | `matrix_run_report.json` | 每个模型/方法任务状态 |
-| `matrix_finalize_report.json` | 收集、验证和报告渲染步骤状态 |
-| `matrix_results.json` | 完整机器可读结果 |
+| `matrix_finalize_report.json` | 已有结果汇总状态、条目数量和无法读取的文件 |
+| `matrix_results.json` | 已有机器可读结果，包含缺失与失败状态 |
 | `matrix_results.csv` | 表格结果 |
 | `edge_report.md` | 可读实验报告 |
-| `completion_audit.json` | 完成性与一致性审计 |
-| `edge_results_bundle_verify.json` | 结果包 hash/结构验证 |
-| `edge_delivery_verify.json` | 根目录、bundle 和压缩包的最终一致性裁决 |
 
 每个模型/方法子目录包含：
 

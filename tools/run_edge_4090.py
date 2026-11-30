@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 from pathlib import Path
@@ -24,8 +25,20 @@ def main() -> None:
     parser.add_argument("--config", default=str(DEFAULT_CONFIG))
     parser.add_argument("--cuda-visible-devices", default="0")
     parser.add_argument("--rerun", action="store_true", help="Re-run all evaluations without recompressing models.")
+    parser.add_argument("--summary-only", action="store_true", help="只汇总已有结果，不运行模型或完成性检查。")
     args = parser.parse_args()
     config = Path(args.config).expanduser()
+    if args.summary_only:
+        from tools.summarize_available_results import DEFAULT_ROOT, summarize
+
+        root = DEFAULT_ROOT
+        if config.is_file():
+            try:
+                root = Path(json.loads(config.read_text(encoding="utf-8"))["defaults"]["output_root"])
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
+        summarize(root)
+        return
     if not config.is_file():
         raise SystemExit(
             f"缺少已准备模型配置：{config}\n"

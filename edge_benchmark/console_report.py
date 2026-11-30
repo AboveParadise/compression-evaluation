@@ -207,6 +207,45 @@ def print_job_result_tables(
     print(flush=True)
 
 
+def matrix_result_tables(rows: Sequence[Dict]) -> str:
+    if not rows:
+        return "暂无可汇总的评测结果。"
+    statuses = {"complete": "完成", "partial": "部分结果", "missing": "缺失", "failed": "失败", "unreadable": "文件无法读取"}
+
+    def value(item, unit=""):
+        if item is None:
+            return "-"
+        rendered = f"{item:.4f}" if isinstance(item, float) else str(item)
+        return f"{rendered} {unit}" if unit else rendered
+
+    accuracy_rows, deployment_rows, resource_rows = [], [], []
+    for row in rows:
+        identity = [row.get("model_name", "unknown"), row.get("compression_method", "unknown")]
+        mmlu = value(row.get("mmlu_score"))
+        count = row.get("mmlu_subject_count", 0)
+        expected = row.get("mmlu_expected_subject_count", 57)
+        if 0 < count < expected:
+            mmlu += f" ({count}/{expected})"
+        accuracy_rows.append(identity + [mmlu] + [value(row.get(f"{task}_score")) for task in TASK_ORDER[1:]] + [statuses.get(row.get("accuracy_status"), "缺失")])
+        peak = row.get("deployment_memory_measured_peak_gb")
+        if peak is None:
+            peaks = [row.get(name) for name in ("peak_memory_allocated_gb", "peak_memory_reserved_gb") if isinstance(row.get(name), (int, float))]
+            peak = max(peaks) if peaks else None
+        deployment_rows.append(identity + [value(row.get("deployment_max_new_tokens"), "tokens/prompt"), value(row.get("tokens_per_second"), "tokens/s"), value(peak, "GB"), statuses.get(row.get("deployment_status"), "缺失")])
+        sparsity = "50%" if row.get("compression_method") in {"wanda", "sparsegpt"} else "0"
+        resource_rows.append(identity + [value(row.get("storage_gb"), "GB"), sparsity, value(row.get("flops")), value(row.get("macs")), statuses.get(row.get("resource_status"), "缺失")])
+    lines = [
+        "稀疏量化精度", "", _render_table(["模型", "方法", "MMLU", "ARC", "HellaSwag", "PIQA", "WinoGrande", "状态"], accuracy_rows),
+        "", "部署能力", "", _render_table(["模型", "方法", "每条输出长度", "推理速度", "峰值显存", "状态"], deployment_rows),
+        "", "推理资源", "", _render_table(["模型", "方法", "Checkpoint 存储", "稀疏率", "FLOPs", "MACs", "状态"], resource_rows),
+        "", "缺失指标显示为 -；MMLU 子科目不全时标明已完成数量。",
+    ]
+    unreadable = [f"{row['model_name']}/{row['compression_method']}：{', '.join(row['unreadable_result_files'])}" for row in rows if row.get("unreadable_result_files")]
+    if unreadable:
+        lines.extend(["", "无法读取的结果文件：", "", *(f"- {item}" for item in unreadable)])
+    return "\n".join(lines)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--job-root", required=True)

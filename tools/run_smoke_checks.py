@@ -3364,12 +3364,12 @@ def run_checks(args: argparse.Namespace) -> Dict:
             ],
         ),
         (
-            "docs_final_deliverables_include_strict_reports",
+            "docs_summary_outputs",
             [
                 sys.executable,
                 "-c",
                 "from pathlib import Path; "
-                "required=['matrix_run_report.json','matrix_finalize_report.json','matrix_results.json','matrix_results.csv','edge_report.md','completion_audit.json']; "
+                "required=['matrix_run_report.json','matrix_finalize_report.json','matrix_results.json','matrix_results.csv','edge_report.md']; "
                 "text=Path('README.md').read_text(); missing=[name for name in required if name not in text]; assert not missing, missing",
             ],
         ),
@@ -3478,55 +3478,8 @@ def run_checks(args: argparse.Namespace) -> Dict:
             ["bash", "scripts/install_4090_environment.sh", "--help"],
         ),
         (
-            "matrix_finalize_prewarm_flag_assert",
-            [
-                sys.executable,
-                "-c",
-                "from pathlib import Path; text=Path('tools/run_edge_matrix.py').read_text(); "
-                "assert '\"REVISION\": \"\" if defaults.get(\"revision\") is None else str(defaults.get(\"revision\"))' in text; "
-                "assert '\"NUM_FEWSHOT\": \"\" if defaults.get(\"num_fewshot\") is None else str(defaults.get(\"num_fewshot\"))' in text; "
-                "assert '\"LIMIT\": \"\" if defaults.get(\"accuracy_limit\") is None else str(defaults.get(\"accuracy_limit\"))' in text; "
-                "assert '\"PRUNE_LM_HEAD\": \"1\" if defaults.get(\"prune_lm_head\", False) else \"0\"' in text; "
-                "assert '\"DESC_ACT\": \"1\" if defaults.get(\"desc_act\", False) else \"0\"' in text; "
-                "assert '\"AWQ_VERSION\": str(defaults.get(\"awq_version\", \"GEMM\"))' in text; "
-                "assert '\"SPARSITY_SAMPLE_TENSORS\": str(defaults.get(\"sparsity_sample_tensors\", -1))' in text; "
-                "assert '\"DEVICE_MAP\": str(defaults.get(\"device_map\", \"auto\"))' in text; "
-                "assert '--require-prewarm-report' in text; "
-                "assert '--require-prewarm-all-models' in text; "
-                "assert '--require-asset-audit-report' in text; "
-                "assert '--require-non-rotational-storage' in text; "
-                "assert '--require-preflight-report' in text; "
-                "assert '--require-handoff-manifest' in text; "
-                "assert 'args.require_handoff_manifest' in text; "
-                "assert 'edge_handoff_manifest.json' in text; "
-                "assert '--require-optional-backends-report' in text; "
-                "assert 'args.require_optional_backends_report' in text; "
-                "assert 'edge_optional_backends_report.json' in text; "
-                "assert '--require-quant-runtime-report' in text; "
-                "assert 'args.require_quant_runtime_report' in text; "
-                "assert 'edge_quant_runtime_report.json' in text; "
-                "assert '--require-prepare-report' in text; "
-                "assert '--require-prepare-metadata-report' in text; "
-                "assert 'args.require_prewarm_all_models' in text; "
-                "assert '--require-runtime-cuda-prefix' in text; "
-                "assert 'args.require_runtime_cuda_prefix' in text; "
-                "assert '--require-runtime-gpu-total-memory-min-gb' in text; "
-                "assert 'args.require_runtime_gpu_total_memory_min_gb' in text; "
-                "assert '--require-runtime-gpu-count' in text; "
-                "assert 'args.require_runtime_gpu_count' in text; "
-                "assert '--require-runtime-cudnn' in text; "
-                "assert 'args.require_runtime_cudnn' in text; "
-                "assert '--require-runtime-torch-prefix' in text; "
-                "assert 'args.require_runtime_torch_prefix' in text; "
-                "assert '--require-runtime-transformers' in text; "
-                "assert 'args.require_runtime_transformers' in text; "
-                "assert '--require-runtime-bitsandbytes' in text; "
-                "assert 'args.require_runtime_bitsandbytes' in text; "
-                "assert '--require-runtime-cpu-count-min' in text; "
-                "assert 'args.require_runtime_cpu_count_min' in text; "
-                "assert '--require-runtime-system-memory-min-gb' in text; "
-                "assert 'args.require_runtime_system_memory_min_gb' in text",
-            ],
+            "available_results_summary",
+            [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_available_results.py"],
         ),
         (
             "matrix_retries_rows_with_failed_accuracy_tasks",
@@ -3711,7 +3664,7 @@ def run_checks(args: argparse.Namespace) -> Dict:
             ],
         ),
         (
-            "full_4090_final_audit_assert",
+            "full_4090_summarizes_available_results",
             [
                 sys.executable,
                 "-c",
@@ -3719,7 +3672,7 @@ def run_checks(args: argparse.Namespace) -> Dict:
                 "assert len(wrapper.splitlines()) <= 7; "
                 "assert 'tools/run_edge_4090.py' in wrapper and 'exec ' in wrapper; "
                 "assert '--stop-on-error' in runner and '--finalize' in runner; "
-                "assert 'tools/run_edge_pipeline.py' in matrix; "
+                "assert 'from tools.run_edge_pipeline import' in matrix;  "
                 "assert 'scripts/run_edge_pipeline.sh' not in matrix; "
                 "assert 'DRY_RUN' not in wrapper and '--dry-run' not in runner and '--dry-run' not in matrix",
             ],

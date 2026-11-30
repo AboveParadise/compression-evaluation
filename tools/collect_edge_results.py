@@ -34,17 +34,19 @@ TASK_METRIC_PREFERENCES = {
 
 
 def _load_json(path: Path) -> Optional[Dict]:
-    if not path.exists():
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        return payload if isinstance(payload, dict) else None
+    except (OSError, ValueError, TypeError):
         return None
-    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def _best_accuracy_metric(metrics: Dict, task: str = "") -> tuple[Optional[float], Optional[str]]:
     for key in TASK_METRIC_PREFERENCES.get(task, ("acc,none", "acc_norm,none", "exact_match,none")):
-        if key in metrics:
+        if isinstance(metrics.get(key), (int, float)):
             return metrics[key], key
     for key, value in metrics.items():
-        if key.startswith("acc") and isinstance(value, (int, float)):
+        if key.startswith("acc") and "stderr" not in key and isinstance(value, (int, float)):
             return value, key
     return None, None
 
@@ -61,6 +63,8 @@ def _add_aggregate_scores(row: Dict) -> None:
             if isinstance(metric_key, str) and metric_key:
                 metric_keys.append(metric_key)
     if values:
+        row["mmlu_subject_count"] = len(values)
+        row["mmlu_expected_subject_count"] = len(DEFAULT_MMLU_SUBTASKS)
         row["mmlu_score"] = sum(values) / len(values)
         if metric_keys:
             unique_metrics = sorted(set(metric_keys))
@@ -75,13 +79,19 @@ def _add_aggregate_scores(row: Dict) -> None:
 
 def _add_dense_retention(rows: List[Dict]) -> None:
     dense_by_model = {
-        row.get("model_name"): row.get("accuracy_avg_score")
+        row.get("model_name"): row
         for row in rows
         if row.get("compression_method") == "dense" and isinstance(row.get("accuracy_avg_score"), (int, float))
     }
     for row in rows:
-        dense_score = dense_by_model.get(row.get("model_name"))
+        dense = dense_by_model.get(row.get("model_name")) or {}
+        dense_score = dense.get("accuracy_avg_score")
         score = row.get("accuracy_avg_score")
+        fields = TARGET_SCORE_FIELDS + [f"{task}_score" for task in DEFAULT_MMLU_SUBTASKS]
+        if {field for field in fields if isinstance(row.get(field), (int, float))} != {
+            field for field in fields if isinstance(dense.get(field), (int, float))
+        }:
+            continue
         if isinstance(dense_score, (int, float)) and isinstance(score, (int, float)):
             row["accuracy_delta_vs_dense"] = score - dense_score
             row["accuracy_retention_vs_dense"] = score / dense_score if dense_score else None
@@ -222,7 +232,7 @@ def _runtime_fields(summary: Dict, accuracy: Optional[Dict], deployment: Optiona
             if key not in runtime or runtime.get(key) in (None, "", []):
                 runtime[key] = value
     gpus = runtime.get("gpus") if isinstance(runtime.get("gpus"), list) else []
-    first_gpu = gpus[0] if gpus else {}
+    first_gpu = gpus[0] if gpus and isinstance(gpus[0], dict) else {}
     optional_imports = runtime.get("optional_imports") if isinstance(runtime.get("optional_imports"), dict) else {}
     bitsandbytes = optional_imports.get("bitsandbytes") if isinstance(optional_imports.get("bitsandbytes"), dict) else {}
     accuracy_dataset_cache = (accuracy or {}).get("hf_datasets_cache")
@@ -283,26 +293,121 @@ def _accuracy_value(accuracy: Optional[Dict], key: str):
     return value
 
 
-def collect(root: Path) -> List[Dict]:
+def _job_directories(root: Path) -> List[Path]:
+    filenames = ("summary.json", "compression.json", "accuracy.json", "deployment.json", "resource.json")
+    candidates = [root, *root.glob("*/*")]
+    return sorted({path for path in candidates if path.is_dir() and (
+        any((path / name).is_file() for name in filenames)
+        or any((path / "accuracy_tasks").glob("*.json"))
+    )})
+
+
+def _available_accuracy(job_dir: Path, unreadable: List[str]) -> Optional[Dict]:
+    accuracy = _load_json(job_dir / "accuracy.json") or {}
+    results = accuracy.get("results")
+    results = {task: metrics for task, metrics in results.items() if isinstance(metrics, dict)} if isinstance(results, dict) else {}
+    recovered = []
+    for path in sorted((job_dir / "accuracy_tasks").glob("*.json")):
+        payload = _load_json(path)
+        if payload is None:
+            unreadable.append(f"accuracy_tasks/{path.name}")
+            continue
+        task_results = payload.get("results")
+        if not isinstance(task_results, dict):
+            continue
+        for task, metrics in task_results.items():
+            if isinstance(metrics, dict) and (task not in results or _best_accuracy_metric(results[task], task)[0] is None):
+                results[task] = metrics
+                recovered.append(path.name)
+        for name, value in payload.items():
+            if name not in {"results", "tasks", "failed_tasks"} and name not in accuracy:
+                accuracy[name] = value
+    if results:
+        accuracy["results"] = results
+    if recovered:
+        accuracy["recovered_task_files"] = sorted(set(recovered))
+    return accuracy or None
+
+
+def _availability_fields(row: Dict, summary: Dict, accuracy: Optional[Dict], deployment: Optional[Dict], resource: Optional[Dict], unreadable: List[str]) -> Dict:
+    count = sum(isinstance(row.get(field), (int, float)) for field in TARGET_SCORE_FIELDS)
+    partial_mmlu = 0 < row.get("mmlu_subject_count", 0) < len(DEFAULT_MMLU_SUBTASKS)
+    failed = summary.get("failed_steps") if isinstance(summary.get("failed_steps"), dict) else {}
+    accuracy_status = "missing"
+    if count:
+        accuracy_status = "complete" if count == len(TARGET_SCORE_FIELDS) and not partial_mmlu else "partial"
+    if row["accuracy_failed_task_count"] or failed.get("accuracy"):
+        accuracy_status = "failed"
+    deployment_metrics = [row.get("tokens_per_second"), row.get("deployment_memory_measured_peak_gb")]
+    if deployment_metrics[1] is None:
+        peaks = [row.get(key) for key in ("peak_memory_allocated_gb", "peak_memory_reserved_gb") if isinstance(row.get(key), (int, float))]
+        deployment_metrics[1] = max(peaks) if peaks else None
+    deployment_count = sum(isinstance(value, (int, float)) for value in deployment_metrics)
+    deployment_status = "complete" if deployment_count == 2 else "partial" if deployment_count else "missing"
+    if (deployment or {}).get("deployment_error") or failed.get("deployment"):
+        deployment_status = "failed"
+    resource_count = sum(row.get(key) is not None for key in ("storage_gb", "flops"))
+    resource_status = "complete" if resource_count == 2 else "partial" if resource_count else "missing"
+    if (resource or {}).get("model_load_error") or failed.get("resource"):
+        resource_status = "partial" if resource_status == "complete" else "failed"
+    statuses = {"accuracy": accuracy_status, "deployment": deployment_status, "resource": resource_status}
+    for filename in unreadable:
+        section = filename.split(".", 1)[0]
+        if section in statuses and statuses[section] == "missing":
+            statuses[section] = "unreadable"
+    return {
+        "result_status": "complete" if all(value == "complete" for value in statuses.values()) and not unreadable else "partial",
+        **{f"{name}_status": value for name, value in statuses.items()},
+        "accuracy_available_task_count": count,
+        "missing_steps": [name for name, value in statuses.items() if value == "missing"],
+        "unreadable_result_files": unreadable,
+        "accuracy_recovered_task_files": (accuracy or {}).get("recovered_task_files", []),
+        "deployment_error": (deployment or {}).get("deployment_error"),
+        "pipeline_failed_steps": failed,
+    }
+
+
+def collect(root: Path, *, inspect_checkpoints: bool = True) -> List[Dict]:
     rows: List[Dict] = []
-    for summary_path in sorted(root.glob("**/summary.json")):
-        job_dir = summary_path.parent
+    for job_dir in _job_directories(root):
+        summary_path = job_dir / "summary.json"
+        filenames = ("summary.json", "compression.json", "accuracy.json", "deployment.json", "resource.json")
+        unreadable = [name for name in filenames if (job_dir / name).exists() and _load_json(job_dir / name) is None]
         compression = _load_json(job_dir / "compression.json")
-        accuracy = _load_json(job_dir / "accuracy.json")
+        accuracy = _available_accuracy(job_dir, unreadable)
         deployment = _load_json(job_dir / "deployment.json")
         resource = _load_json(job_dir / "resource.json")
         summary = _load_json(summary_path) or {}
 
-        model_name = summary.get("model_name") or job_dir.parent.name
-        method = summary.get("compression_method") or job_dir.name
+        sources = [summary, compression or {}, accuracy or {}, deployment or {}, resource or {}]
+        model_name = next((item["model_name"] for item in sources if isinstance(item.get("model_name"), str) and item["model_name"]), job_dir.parent.name)
+        method = next((item["compression_method"] for item in sources if isinstance(item.get("compression_method"), str) and item["compression_method"]), job_dir.name)
         manifest = (compression or {}).get("manifest", {})
-        compressed_path = summary.get("compressed_model_path")
+        manifest = manifest if isinstance(manifest, dict) else {}
+        if not manifest and isinstance(summary.get("steps"), dict):
+            saved_manifest = summary["steps"].get("compression")
+            if isinstance(saved_manifest, dict):
+                manifest = saved_manifest
+        for field in ("parameter_stats", "compute_complexity"):
+            if resource and not isinstance(resource.get(field), dict):
+                resource[field] = {}
+        compressed_path = summary.get("compressed_model_path") or manifest.get("compressed_model_path") or (resource or {}).get("model_path") or (accuracy or {}).get("model_path")
         quantized_method = method in {"gptq", "awq", "smoothquant", "omniquant"}
         quantization_storage = (
             inspect_quantization_storage(Path(compressed_path))
-            if quantized_method and isinstance(compressed_path, str) and compressed_path
+            if inspect_checkpoints and quantized_method and isinstance(compressed_path, str) and compressed_path
             else None
         )
+        if not inspect_checkpoints and quantized_method and resource:
+            dtypes = resource.get("quantization_storage_dtypes") or []
+            quantization_storage = {
+                "is_real_quantized": resource.get("quantization_storage_real"),
+                "format": resource.get("quantization_storage_format"),
+                "dtypes": dtypes if isinstance(dtypes, list) else [str(dtypes)],
+                "weight_bits": resource.get("effective_storage_quantized_bits") or manifest.get("quant_bits"),
+                "group_size": manifest.get("group_size"),
+                "quant_method": method,
+            }
         real_quantized_storage = bool(
             isinstance(quantization_storage, dict) and quantization_storage.get("is_real_quantized")
         )
@@ -434,6 +539,9 @@ def collect(root: Path) -> List[Dict]:
                 if metric_key:
                     row[f"{task}_score_metric"] = metric_key
         _add_aggregate_scores(row)
+        for field in TARGET_SCORE_FIELDS:
+            row.setdefault(field, None)
+        row.update(_availability_fields(row, summary, accuracy, deployment, resource, unreadable))
         rows.append(row)
     _add_dense_retention(rows)
     return rows
@@ -443,20 +551,20 @@ def write_outputs(rows: List[Dict], output_json: Path, output_csv: Path) -> None
     output_json.parent.mkdir(parents=True, exist_ok=True)
     output_json.write_text(json.dumps(rows, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
-    fieldnames = sorted({key for row in rows for key in row.keys()})
-    if rows:
-        output_csv.parent.mkdir(parents=True, exist_ok=True)
-        with output_csv.open("w", newline="", encoding="utf-8") as handle:
-            writer = csv.DictWriter(handle, fieldnames=fieldnames)
-            writer.writeheader()
-            writer.writerows(rows)
+    fieldnames = sorted({key for row in rows for key in row.keys()}) or ["model_name", "compression_method", "result_status"]
+    output_csv.parent.mkdir(parents=True, exist_ok=True)
+    with output_csv.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows({key: json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) else value for key, value in row.items()} for row in rows)
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Collect LLMCBench edge matrix results.")
-    parser.add_argument("--root", default="/data/outputs/llmcbench_edge_4090")
+    parser.add_argument("--root", default=str(Path(__file__).resolve().parents[1] / ".llmcbench" / "outputs" / "llmcbench_edge_4090"))
     parser.add_argument("--output-json", default=None)
     parser.add_argument("--output-csv", default=None)
+    parser.add_argument("--inspect-checkpoints", action="store_true", help="Also inspect local checkpoint metadata; ordinary summaries only use saved results.")
     return parser
 
 
@@ -465,7 +573,7 @@ def main() -> None:
     root = Path(args.root).expanduser()
     output_json = Path(args.output_json).expanduser() if args.output_json else root / "matrix_results.json"
     output_csv = Path(args.output_csv).expanduser() if args.output_csv else root / "matrix_results.csv"
-    rows = collect(root)
+    rows = collect(root, inspect_checkpoints=args.inspect_checkpoints)
     write_outputs(rows, output_json, output_csv)
     print(json.dumps({"rows": len(rows), "output_json": str(output_json), "output_csv": str(output_csv)}, indent=2))
 
