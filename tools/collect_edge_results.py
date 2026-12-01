@@ -12,6 +12,8 @@ except ModuleNotFoundError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from edge_benchmark.checkpoint_inspection import inspect_quantization_storage
 
+from edge_benchmark.console_report import sort_result_rows
+
 try:
     from tools.prewarm_lm_eval_tasks import DEFAULT_MMLU_SUBTASKS
 except ModuleNotFoundError:
@@ -388,6 +390,10 @@ def collect(root: Path, *, inspect_checkpoints: bool = True) -> List[Dict]:
             saved_manifest = summary["steps"].get("compression")
             if isinstance(saved_manifest, dict):
                 manifest = saved_manifest
+        adapted = manifest.get("adapted_quantization_metadata")
+        adapted = adapted if isinstance(adapted, dict) else {}
+        execution = (deployment or {}).get("execution")
+        execution = execution if isinstance(execution, dict) else {}
         for field in ("parameter_stats", "compute_complexity"):
             if resource and not isinstance(resource.get(field), dict):
                 resource[field] = {}
@@ -430,6 +436,11 @@ def collect(root: Path, *, inspect_checkpoints: bool = True) -> List[Dict]:
             or (resource or {}).get("revision"),
             "compressed_model_path": compressed_path,
             "compression_backend": manifest.get("backend"),
+            "compression_adaptation_schema_version": adapted.get("schema_version"),
+            "compression_activation_bits": adapted.get("activation_bits"),
+            "compression_weight_bits": adapted.get("weight_bits"),
+            "deployment_execution": execution,
+            "accuracy_execution": (accuracy or {}).get("execution") or {},
             "compression_uses_precompressed": manifest.get("backend") == "precompressed_checkpoint",
             **_compression_params(manifest),
             **_pruning_compat_fields(manifest, method),
@@ -528,6 +539,9 @@ def collect(root: Path, *, inspect_checkpoints: bool = True) -> List[Dict]:
             "flops": ((resource or {}).get("compute_complexity") or {}).get("flops"),
             "macs": ((resource or {}).get("compute_complexity") or {}).get("macs"),
             "flops_num": ((resource or {}).get("compute_complexity") or {}).get("flops_num"),
+            "macs_num": ((resource or {}).get("compute_complexity") or {}).get("macs_num"),
+            "dense_equivalent_flops_num": ((resource or {}).get("compute_complexity") or {}).get("dense_equivalent_flops_num"),
+            "compute_architecture": ((resource or {}).get("compute_complexity") or {}).get("architecture"),
             "effective_flops_num_sparse_approx": ((resource or {}).get("compute_complexity") or {}).get("effective_flops_num_sparse_approx"),
             "compute_backend": ((resource or {}).get("compute_complexity") or {}).get("backend"),
             "compute_warning": ((resource or {}).get("compute_complexity") or {}).get("warning"),
@@ -544,7 +558,7 @@ def collect(root: Path, *, inspect_checkpoints: bool = True) -> List[Dict]:
         row.update(_availability_fields(row, summary, accuracy, deployment, resource, unreadable))
         rows.append(row)
     _add_dense_retention(rows)
-    return rows
+    return sort_result_rows(rows)
 
 
 def write_outputs(rows: List[Dict], output_json: Path, output_csv: Path) -> None:

@@ -65,12 +65,13 @@ def inspect_quantization_storage(path: Path) -> Dict[str, object]:
         group_size = adapted_metadata.get("group_size")
         storage_quantization = adapted_metadata.get("storage_quantization")
         if method == "smoothquant" and weight_bits == 8:
+            activation_bits = 8 if adapted_metadata.get("schema_version", 1) >= 2 and adapted_metadata.get("activation_bits") == 8 else 16
             return {
                 "format": "llmcbench_adapted_int8_weight",
                 "is_real_quantized": True,
                 "dtypes": ["I8", "F16"],
                 "weight_bits": weight_bits,
-                "activation_bits": adapted_metadata.get("activation_bits"),
+                "activation_bits": activation_bits,
                 "group_size": group_size,
                 "quant_method": "smoothquant_target_model_adaptation",
                 "runtime_loading": adapted_metadata.get("runtime_loading"),

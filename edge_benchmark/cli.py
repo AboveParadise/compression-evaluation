@@ -21,6 +21,7 @@ from .runtime_compat import apply_runtime_compatibility_patches
 from .runtime_cleanup import checkpoint_runtime
 from .native_build import capture_native_stderr, format_runtime_error
 from .gpu_memory import gpu_memory_snapshot, log_gpu_memory, memory_requirement
+from .theoretical_compute import calculate_dense_cost, compression_cost
 
 
 apply_runtime_compatibility_patches()
@@ -290,6 +291,8 @@ def run_accuracy(args: argparse.Namespace, runtime: Optional[Dict] = None) -> No
         "subprocess_error": subprocess_error,
         "results": _extract_accuracy_results(results),
     }
+    if runtime and "model" in runtime:
+        payload["execution"] = _model_execution_info(runtime["model"])
     _write_json(payload, args.output)
 
 
@@ -404,6 +407,10 @@ def _load_existing_pipeline_compression(output_root: Path) -> Dict:
             f"Cannot reuse compression because checkpoint directory is missing: {compressed_model_path}"
         )
     reused = dict(manifest)
+    if is_adapted_quantization_checkpoint(str(compressed_model_path)):
+        current = adapted_checkpoint_metadata(str(compressed_model_path))
+        reused["adapted_quantization_metadata"] = current
+        reused["runtime_loading"] = current.get("runtime_loading")
     reused["reused_existing"] = True
     reused["reused_from"] = str(compression_path)
     return reused
@@ -680,6 +687,7 @@ def _run_split_accuracy(
         "results": {},
         "task_outputs": {},
         "failed_tasks": {},
+        "task_executions": {},
     }
 
     existing_payloads = {}
@@ -746,8 +754,12 @@ def _run_split_accuracy(
                     "subprocess_error": None,
                     "results": _extract_accuracy_results(raw),
                 }
+                if isinstance(getattr(hflm, "model", None), torch.nn.Module):
+                    task_payload["execution"] = _model_execution_info(hflm.model)
                 _write_json(task_payload, str(task_output))
             merged["results"].update(task_payload.get("results", {}))
+            if isinstance(task_payload.get("execution"), dict):
+                merged["task_executions"][task] = task_payload["execution"]
             merged["task_outputs"][task] = str(task_output)
         except (Exception, SystemExit) as exc:
             merged["failed_tasks"][task] = {
@@ -761,6 +773,9 @@ def _run_split_accuracy(
                 raise
     if hflm is not None:
         del hflm
+    executions = list(merged["task_executions"].values())
+    if executions and all(item == executions[0] for item in executions):
+        merged["execution"] = executions[0]
     output = output_root / "accuracy.json"
     _write_json(merged, str(output))
     if merged["failed_tasks"] and not continue_on_error:
@@ -883,6 +898,57 @@ def _greedy_generation_kwargs(tokenizer, max_new_tokens: int) -> Dict:
         "top_k": None,
         "pad_token_id": tokenizer.eos_token_id,
     }
+
+
+def _model_execution_info(model) -> Dict:
+    adapted = getattr(model, "_llmcbench_adapted_runtime", None)
+    info = dict(adapted) if isinstance(adapted, dict) else {"mode": "floating"}
+    module_types, backends, weight_bits = set(), set(), set()
+    for module in model.modules():
+        path = type(module).__module__
+        name = type(module).__name__
+        kind = getattr(module, "QUANT_TYPE", None)
+        bnb_int8 = path.startswith("bitsandbytes.nn") and name == "Linear8bitLt"
+        if kind or bnb_int8 or path.startswith(("awq.modules.linear", "gptqmodel.nn_modules.qlinear", "auto_gptq.nn_modules.qlinear")):
+            module_types.add(f"{path}.{name}")
+            bits = getattr(module, "bits", getattr(module, "w_bit", None))
+            if isinstance(bits, int):
+                weight_bits.add(bits)
+            if bnb_int8:
+                weight_bits.add(8)
+            backend = sys.modules.get(path)
+            if bnb_int8:
+                label = "bitsandbytes INT8"
+            elif path.startswith("awq.modules.linear.gemm"):
+                label = "AWQ CUDA" if getattr(backend, "awq_ext", None) is not None else "AWQ Triton" if getattr(backend, "TRITON_AVAILABLE", False) else "AWQ PyTorch反量化回退"
+            elif path.startswith("auto_gptq") and getattr(backend, "_autogptq_cuda_available", None) is False:
+                label = "GPTQ PyTorch反量化回退"
+            else:
+                label = str(kind or name)
+            backends.add(label)
+    if module_types:
+        info.update({"mode": "packed_quantized", "backends": sorted(backends), "quantized_module_types": sorted(module_types), "storage_weight_bits": min(weight_bits) if weight_bits else None})
+    elif info.get("mode") == "floating":
+        dtype = next((tensor.dtype for tensor in model.parameters() if tensor.is_floating_point()), None)
+        if dtype is not None:
+            info["kernel_dtype"] = str(dtype)
+    sizes, seen = {}, set()
+    for tensor in list(model.parameters()) + list(model.buffers()):
+        if tensor.device.type == "meta":
+            continue
+        storage = tensor.untyped_storage()
+        identity = (str(tensor.device), storage.data_ptr())
+        if identity in seen:
+            continue
+        seen.add(identity)
+        key = f"{tensor.device}/{tensor.dtype}"
+        sizes[key] = sizes.get(key, 0) + storage.nbytes()
+    info["registered_tensor_storage_gb"] = {key: size / 1024**3 for key, size in sizes.items()}
+    device_map = getattr(model, "hf_device_map", None)
+    if isinstance(device_map, dict):
+        info["resolved_device_map"] = {key: str(value) for key, value in device_map.items()}
+    info["model_class"] = f"{type(model).__module__}.{type(model).__name__}"
+    return info
 
 
 def _deployment_memory_status(payload: Dict, limit_gb: float) -> Dict:
@@ -1051,6 +1117,7 @@ def run_deploy(args: argparse.Namespace, runtime: Optional[Dict] = None) -> None
         "expected_generated_tokens": expected_generated_tokens,
         "elapsed_seconds": elapsed,
         "tokens_per_second": generated_tokens / elapsed if elapsed > 0 else None,
+        "execution": _model_execution_info(model),
         "peak_memory_allocated_gb": peak_allocated / (1024**3),
         "peak_memory_reserved_gb": peak_reserved / (1024**3),
     }
@@ -1088,6 +1155,7 @@ def run_resource(args: argparse.Namespace, runtime: Optional[Dict] = None) -> No
             param_stats.get("total_params"),
         )
     method = (args.compression_method or "").lower()
+    flops = compression_cost(flops, method, getattr(args, "sparsity", 0.5))
     observed_zero_fraction = param_stats.get("sparsity")
     param_stats["observed_zero_fraction"] = observed_zero_fraction
     if method in {"wanda", "sparsegpt"}:
@@ -1117,7 +1185,7 @@ def run_resource(args: argparse.Namespace, runtime: Optional[Dict] = None) -> No
     )
     effective_flops = None
     if flops.get("flops_num") is not None and param_stats["nonzero_ratio"] is not None:
-        effective_flops = flops["flops_num"] * param_stats["nonzero_ratio"]
+        effective_flops = flops["flops_num"]
     prompts, prompt_source, prompt_path = _read_prompts(
         getattr(args, "prompt", None),
         getattr(args, "prompt_file", None),
@@ -1186,6 +1254,7 @@ def _write_resource_error(args: argparse.Namespace, exc: Exception) -> None:
             "backend": "unavailable",
             "warning": f"resource fallback failed: {type(fallback_exc).__name__}: {fallback_exc}",
         }
+    flops = compression_cost(flops, args.compression_method, getattr(args, "sparsity", 0.5))
     prompts, prompt_source, prompt_path = _read_prompts(
         getattr(args, "prompt", None),
         getattr(args, "prompt_file", None),
@@ -1214,7 +1283,7 @@ def _write_resource_error(args: argparse.Namespace, exc: Exception) -> None:
         "parameter_stats": param_stats,
         "compute_complexity": {
             **flops,
-            "effective_flops_num_sparse_approx": None,
+            "effective_flops_num_sparse_approx": flops.get("flops_num"),
         },
     }
     _write_json(payload, args.output)
@@ -1293,30 +1362,9 @@ def _analytical_flops_from_config(
     warning: str,
     total_params: Optional[int],
 ) -> Dict[str, Optional[object]]:
-    hidden = getattr(config, "hidden_size", None) or getattr(config, "n_embd", None)
-    layers = getattr(config, "num_hidden_layers", None) or getattr(config, "n_layer", None)
-    intermediate = getattr(config, "intermediate_size", None)
-    vocab = getattr(config, "vocab_size", None)
-    total_params = total_params or 0
-    if hidden is None or layers is None:
-        flops_num = 2.0 * total_params * seqlen
-    else:
-        intermediate = intermediate or (4 * hidden)
-        attention_linear = 4 * hidden * hidden
-        attention_scores = 2 * seqlen * hidden
-        mlp = 3 * hidden * intermediate
-        per_token_per_layer = 2 * (attention_linear + attention_scores + mlp)
-        lm_head = 2 * hidden * vocab if vocab else 0
-        flops_num = float(layers * seqlen * per_token_per_layer + seqlen * lm_head)
-    macs_num = flops_num / 2.0
-    return {
-        "flops": _format_human_number(flops_num, "FLOPS"),
-        "macs": _format_human_number(macs_num, "MACs"),
-        "params": str(total_params),
-        "flops_num": flops_num,
-        "backend": "analytical_config_estimate",
-        "warning": warning,
-    }
+    result = calculate_dense_cost(config, seqlen, total_params)
+    result["warning"] = warning
+    return result
 
 
 def _load_config_only(args: argparse.Namespace):

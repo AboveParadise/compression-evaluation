@@ -18,7 +18,7 @@ def _clear_triton_arguments() -> int:
     cleared = 0
     visited = set()
     for name, module in list(sys.modules.items()):
-        if not name.startswith(("auto_gptq.nn_modules.", "awq.modules.triton.", "gptqmodel.nn_modules.")):
+        if not name.startswith(("auto_gptq.nn_modules.", "awq.modules.triton.", "gptqmodel.nn_modules.", "bitsandbytes.triton.", "bitsandbytes.backends.")):
             continue
         if module is None:
             continue

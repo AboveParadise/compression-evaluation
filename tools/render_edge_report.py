@@ -1,7 +1,11 @@
 import argparse
 import json
+import sys
 from pathlib import Path
 from typing import Dict, List
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from edge_benchmark.console_report import sort_result_rows
 
 
 ACCURACY_FIELDS = [
@@ -44,7 +48,7 @@ def _table(headers: List[str], rows: List[List]) -> str:
 
 
 def _sorted_rows(rows: List[Dict]) -> List[Dict]:
-    return sorted(rows, key=lambda row: (row.get("model_name", ""), row.get("compression_method", "")))
+    return sort_result_rows(rows)
 
 
 def _pair_rows(items: List[Dict]) -> List[List]:

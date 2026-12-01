@@ -1597,6 +1597,14 @@ def run_checks(args: argparse.Namespace) -> Dict:
             ],
         ),
         (
+            "theoretical_costs_and_dense_order",
+            [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_theoretical_compute.py"],
+        ),
+        (
+            "native_adapted_runtime_contract",
+            [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_native_adapted_runtime.py"],
+        ),
+        (
             "omniquant_packed_calibration_segments",
             [
                 sys.executable,

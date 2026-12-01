@@ -24,7 +24,7 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 
 ADAPTATION_METADATA = "llmcbench_adapted_quantization.json"
 ADAPTATION_WEIGHTS = "llmcbench_adapted_quantized.safetensors"
-ADAPTATION_VERSION = 1
+ADAPTATION_VERSION = 2
 
 
 def is_adapted_quantization_checkpoint(path_value: str | Path) -> bool:
@@ -312,10 +312,12 @@ def export_adapted_quantization(args, output_dir: Path, method: str) -> Dict[str
         "schema_version": ADAPTATION_VERSION,
         "method": method,
         "source_model_path": str(source),
-        "runtime_loading": "dequantize_to_fp16_transformers",
+        "runtime_loading": "native_int8_bnb_or_fp16_reference" if method == "smoothquant" else "native_int4_awq_or_fp16_reference",
         "storage_quantization": "real_int8_weights" if method == "smoothquant" else "real_packed_uint4_weights",
         "weight_bits": 8 if method == "smoothquant" else 4,
-        "activation_bits": 16,
+        "activation_bits": 8 if method == "smoothquant" else 16,
+        "activation_quantization": "dynamic_symmetric_per_token_qdq" if method == "smoothquant" else "none",
+        "native_low_bit_inference": True,
         "group_size": None if method == "smoothquant" else group_size,
         "target_model_adaptation": True,
         "adaptation_disclaimer": (
@@ -378,7 +380,7 @@ def dequantize_state_dict(path_value: str | Path, dtype: torch.dtype) -> Tuple[D
 
 
 class _InputScaledLinear(nn.Module):
-    def __init__(self, linear: nn.Linear, input_scale: torch.Tensor):
+    def __init__(self, linear: nn.Linear, input_scale: torch.Tensor, activation_bits: int = 16):
         super().__init__()
         self.register_buffer("weight", linear.weight.detach())
         if linear.bias is None:
@@ -386,9 +388,15 @@ class _InputScaledLinear(nn.Module):
         else:
             self.register_buffer("bias", linear.bias.detach())
         self.register_buffer("input_scale", input_scale.to(device=linear.weight.device, dtype=linear.weight.dtype))
+        self.activation_bits = activation_bits
 
     def forward(self, values: torch.Tensor) -> torch.Tensor:
-        return functional.linear(values / self.input_scale, self.weight, self.bias)
+        scaled = values / self.input_scale
+        if self.activation_bits == 8:
+            floats = scaled.float()
+            scale = floats.abs().amax(dim=-1, keepdim=True).clamp(min=1e-8) / 127.0
+            scaled = (torch.round(floats / scale).clamp(-127, 127) * scale).to(values.dtype)
+        return functional.linear(scaled, self.weight, self.bias)
 
 
 def _replace_module(root: nn.Module, dotted_name: str, replacement: nn.Module) -> None:
@@ -405,6 +413,7 @@ def load_adapted_model(path_value: str | Path, **kwargs):
     if not isinstance(dtype, torch.dtype):
         dtype = torch.float16
     load_kwargs = dict(kwargs)
+    prefer_native = load_kwargs.pop("native_low_bit", True)
     load_kwargs["torch_dtype"] = dtype
     load_kwargs.pop("revision", None)
     model = AutoModelForCausalLM.from_pretrained(source, **load_kwargs)
@@ -415,16 +424,99 @@ def load_adapted_model(path_value: str | Path, **kwargs):
     if missing:
         raise RuntimeError(f"Missing adapted quantization keys: {missing[:5]}")
     if metadata["method"] == "smoothquant":
+        # Version 1 had no activation quantization. Keep legacy checkpoints'
+        # numerical behavior so existing benchmark results remain meaningful.
+        activation_bits = 8 if metadata.get("schema_version", 1) >= 2 and metadata.get("activation_bits") == 8 else 16 if dtype in {torch.float16, torch.bfloat16} else 32
         modules = dict(model.named_modules())
         for weight_name, input_scale in input_scales.items():
             module_name = weight_name[: -len(".weight")] if weight_name.endswith(".weight") else ""
             linear = modules.get(module_name)
             if not isinstance(linear, nn.Linear):
                 raise RuntimeError(f"Could not locate SmoothQuant-adapted Linear module {module_name!r}")
-            _replace_module(model, module_name, _InputScaledLinear(linear, input_scale))
+            _replace_module(model, module_name, _InputScaledLinear(linear, input_scale, activation_bits))
+        del modules
+    else:
+        activation_bits = 16 if dtype in {torch.float16, torch.bfloat16} else 32
+    model._llmcbench_adapted_runtime = {
+        "mode": "float_dequantized_qdq" if activation_bits == 8 else "float_dequantized",
+        "storage_weight_bits": metadata.get("weight_bits"),
+        "activation_numeric_bits": activation_bits,
+        "kernel_dtype": str(dtype),
+        "native_low_bit_inference": False,
+        "adaptation_schema_version": metadata.get("schema_version", 1),
+    }
+    # Integer weights remain packed on CUDA. CPU/legacy references keep the
+    # dequantized path, and version-1 SmoothQuant retains its A16 semantics.
+    native_enabled = prefer_native and (
+        metadata["method"] == "omniquant" or activation_bits == 8
+    ) and any(tensor.device.type == "cuda" for tensor in model.parameters())
+    if native_enabled:
+        from .native_adapted_runtime import InputScaledNativeLinear, native_omniquant_linear, native_smoothquant_linear
+
+        tensors = load_file(str(path / ADAPTATION_WEIGHTS), device="cpu")
+        names = [name for name, module in model.named_modules() if isinstance(module, (nn.Linear, _InputScaledLinear))]
+        converted = 0
+        for name in names:
+            linear = model.get_submodule(name)
+            device = linear.weight.device
+            if device.type != "cuda":
+                continue
+            encoded = (name + ".weight").replace(".", "__")
+            if f"q__{encoded}" not in tensors:
+                continue
+            if metadata["method"] == "omniquant":
+                replacement = native_omniquant_linear(
+                    tensors[f"q__{encoded}"], tensors[f"s__{encoded}"], tensors[f"z__{encoded}"],
+                    int(metadata["group_size"]), device, linear.bias,
+                )
+            else:
+                replacement = native_smoothquant_linear(tensors[f"q__{encoded}"], tensors[f"s__{encoded}"], device, linear.bias)
+                replacement = InputScaledNativeLinear(replacement, linear.input_scale.detach())
+            _replace_module(model, name, replacement)
+            converted += 1
+            del linear
+        del tensors
+        if converted:
+            model._llmcbench_adapted_runtime.update({
+                "mode": "native_int4" if metadata["method"] == "omniquant" else "native_int8",
+                "native_low_bit_inference": True, "converted_linear_count": converted,
+                "backend": "awq" if metadata["method"] == "omniquant" else "bitsandbytes",
+                "kernel_dtype": "torch.float16" if metadata["method"] == "omniquant" else "INT8/INT32",
+            })
+    del state
     model.eval()
     return model
 
 
 def adapted_checkpoint_metadata(path_value: str | Path) -> Dict[str, Any]:
     return _metadata(Path(path_value).expanduser())
+
+
+def upgrade_smoothquant_activation(path_value: str | Path) -> bool:
+    """Fix the legacy A16 metadata without recalibrating/requantizing weights."""
+    from safetensors import safe_open
+
+    path = Path(path_value)
+    if not is_adapted_quantization_checkpoint(path):
+        return False
+    metadata = _metadata(path)
+    if metadata.get("method") != "smoothquant" or metadata.get("weight_bits") != 8 or metadata.get("schema_version", 1) >= 2:
+        return False
+    with safe_open(str(path / ADAPTATION_WEIGHTS), framework="pt", device="cpu") as handle:
+        if not any(name.startswith("i__") for name in handle.keys()):
+            return False
+    metadata.update({
+        "schema_version": ADAPTATION_VERSION, "activation_bits": 8,
+        "activation_quantization": "dynamic_symmetric_per_token_qdq",
+        "runtime_loading": "native_int8_bnb_or_fp16_reference",
+        "native_low_bit_inference": True,
+        "activation_precision_upgrade": "legacy_A16_to_A8",
+        "weight_values_changed": False,
+    })
+    (path / ADAPTATION_METADATA).write_text(json.dumps(metadata, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    manifest_path = path / "llmcbench_compression_manifest.json"
+    if manifest_path.is_file():
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest.update({"runtime_loading": metadata["runtime_loading"], "adapted_quantization_metadata": metadata})
+        manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return True

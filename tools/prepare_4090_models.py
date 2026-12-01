@@ -397,6 +397,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verify-only", action="store_true")
     parser.add_argument("--force", action="store_true")
+    parser.add_argument("--only-method", action="append", choices=METHODS, default=[], help="只准备指定压缩方法，其余复用已有 checkpoint。")
+    parser.add_argument("--upgrade-smoothquant", action="store_true", help="复用旧 SmoothQuant 权重，仅升级 A8 运行配置。")
     args = parser.parse_args()
     for path in (MODEL_ROOT, COMPRESSED_ROOT, HF_CACHE, DATASETS, CALIBRATION_FILE.parent, PROMPT_FILE.parent):
         path.mkdir(parents=True, exist_ok=True)
@@ -412,11 +414,23 @@ def main() -> None:
     )
     os.environ.update(env)
     paths = checkpoint_paths()
-    if not args.verify_only:
+    if args.upgrade_smoothquant:
+        from edge_benchmark.adapted_quantization import adapted_checkpoint_metadata, upgrade_smoothquant_activation
+
         for model in BASE_MODELS:
-            download_base(model, args.force, env)
+            output = paths[(model, "smoothquant")]
+            if not checkpoint_ready(output):
+                raise RuntimeError(f"缺少可升级的 SmoothQuant checkpoint：{output}")
+            changed = upgrade_smoothquant_activation(output)
+            metadata = adapted_checkpoint_metadata(output)
+            if metadata.get("schema_version", 1) < 2 or metadata.get("activation_bits") != 8:
+                raise RuntimeError(f"无法升级为 W8A8：{output}")
+            print(f"{'已升级' if changed else '已就绪'} SmoothQuant A8，量化权重保持不变：{output}")
+    elif not args.verify_only:
         for model in BASE_MODELS:
-            for method in METHODS:
+            download_base(model, args.force and not args.only_method, env)
+        for model in BASE_MODELS:
+            for method in (method for method in METHODS if not args.only_method or method in args.only_method):
                 output = paths[(model, method)]
                 if method in {"gptq", "awq"}:
                     prepare_download(model, method, output, args.force, env)

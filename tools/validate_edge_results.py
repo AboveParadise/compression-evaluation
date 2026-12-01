@@ -1156,6 +1156,8 @@ def _sparse_resource_consistency_violations(row: Dict, pair: Tuple[str, str]) ->
     ):
         value = row.get(field)
         source_value = row.get(source_field)
+        if field == "effective_flops_num_sparse_approx" and isinstance(row.get("dense_equivalent_flops_num"), (int, float)):
+            source_value = row["dense_equivalent_flops_num"]
         if not (
             isinstance(value, (int, float))
             and not isinstance(value, bool)

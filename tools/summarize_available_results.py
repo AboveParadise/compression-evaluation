@@ -14,6 +14,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 
 from edge_benchmark.console_report import matrix_result_tables
 from tools.collect_edge_results import collect, write_outputs
+from edge_benchmark.theoretical_compute import update_theoretical_rows
 
 DEFAULT_ROOT = Path(os.environ.get("LLMCBENCH_ROOT", PROJECT_ROOT / ".llmcbench")) / "outputs" / "llmcbench_edge_4090"
 
@@ -21,7 +22,8 @@ DEFAULT_ROOT = Path(os.environ.get("LLMCBENCH_ROOT", PROJECT_ROOT / ".llmcbench"
 def summarize(root: Path, only_model=(), only_method=()) -> dict:
     root = root.expanduser()
     rows = collect(root, inspect_checkpoints=False)
-    rows = [row for row in rows if (not only_model or row["model_name"] in only_model) and (not only_method or row["compression_method"] in only_method)]
+    rows = [row for row in rows if (not only_model or row["model_name"] in only_model) and (not only_method or row["compression_method"] in (*only_method, "dense"))]
+    update_theoretical_rows(rows)
     output_json, output_csv = root / "matrix_results.json", root / "matrix_results.csv"
     report_path = root / "edge_report.md"
     write_outputs(rows, output_json, output_csv)

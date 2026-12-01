@@ -52,7 +52,11 @@
 
 - `tokens/s`：每条 prompt 强制生成恰好 128 个新 token（`min_new_tokens=max_new_tokens=128`）。完成 warmup 后，用正式 `repeat` 轮生成的 token 总数除以 CUDA 同步后的生成耗时；不包含模型加载、tokenization 和 warmup。
 - 峰值显存：正式生成阶段由 PyTorch CUDA allocator 记录的 `max(max_memory_allocated, max_memory_reserved)`；包含常驻模型权重和生成时 KV cache，不包含压缩过程与模型加载瞬时峰值。
-- `FLOPs/MACs`：统一使用无运行期副作用的模型 config 解析公式，对 batch 1 和配置序列长度进行估算，`MACs = FLOPs / 2`。不调用会 monkey-patch PyTorch 算子的 calflops，避免污染后续 GPTQ/AWQ TorchScript 加载。Wanda/SparseGPT 的 JSON 还记录按 50% 目标稀疏率折算的近似有效 FLOPs。
+- `FLOPs/MACs`：统一计算 batch 1、配置序列长度（默认 2048）的理论矩阵乘加次数（浮点等价 FLOPs），包含 Q/K/V/O 投影、完整 QKᵀ/AV 矩阵、门控 MLP 和输出头，并考虑 GQA 的 KV 头数。每次 MAC 计 2 FLOPs；不计 softmax、归一化、反量化、kernel padding 等实现开销。
+- Wanda/SparseGPT 的 50% 稀疏率按理想值折算为 Dense 的一半 FLOPs 和一半 MACs。这里按全模型统一折算，实际仍使用 dense kernel 时不会自动获得一半运行时间。
+- GPTQ/AWQ/OmniQuant/SmoothQuant 改变数值位宽，模型矩阵尺寸和乘加次数保持不变，因此同结构、同序列长度下的理论 FLOPs/MACs 与 Dense 相同。位宽成本应使用 BOPs 等独立指标，不能用 `4/16` 或 `8/16` 比例缩放 FLOPs。
+
+理论 Dense MACs 使用 `L*S*(2*H*(Q+K) + 3*H*I + 2*S*Q) + S*H*V`：`L` 为层数，`S` 为序列长度，`H` 为 hidden size，`I` 为 MLP intermediate size，`V` 为词表大小，`Q = query_heads * head_dim`，`K = kv_heads * head_dim`。
 
 ## 2. 标准硬件与软件环境
 
@@ -304,6 +308,10 @@ bash scripts/run_edge_4090_full.sh --summary-only
 
 这个命令直接读取结果文件，不加载模型。没有 `summary.json` 的任务也会从已有单项结果和 `accuracy_tasks/` 中收集成绩；MMLU 子科目不全时在表中标明已完成数量。
 
+汇总表、CSV 和 JSON 都先列出 Dense 基线，再列其他方法。汇总时会用已保存的架构信息或本地 `config.json` 重算理论 FLOPs/MACs；文件缺失时使用已保存的 Dense 理论值，仍输出已有结果。旧计算值保留在 `recorded_flops*`/`recorded_macs` 字段中，显存与速度的实测值不会改写。
+
+部署表的“运行方式”区分 FP16 反量化/仿真、GPTQ/AWQ 内核和 PyTorch 反量化回退。量化模型的速度取决于当前内核、反量化开销和 CPU offload 等实现因素。新部署结果会保存实际量化模块类型、后端和注册张量的存储 dtype，便于定位速度差异。
+
 
 ## 6. 单独运行某个评测工具
 
@@ -404,9 +412,19 @@ Wanda、SparseGPT 必须从当前统一 Base 生成。SmoothQuant、OmniQuant �
 | OmniQuant | 4 | 16 | 128 |
 | SmoothQuant | 8 | 8 | per-channel/per-token |
 
-SmoothQuant 保持标准 W8A8。把它强行改为 W4 weight-only 会变成混合方法，不能再作为标准 SmoothQuant 报告。
+上表描述数值量化口径。GPTQ/AWQ 使用各自加载后端；OmniQuant 工程权重现在直接转换为 AWQ 的 W4G128 推理布局，保留原量化整数、scale 和 zero point，不重新执行 AWQ 量化。GPU 线性层保持 INT4 打包权重，使用 AWQ CUDA/Triton 内核。
 
-本项目保证 GPTQ、AWQ、OmniQuant 在两个 Base 模型上统一 W4G128，SmoothQuant 在两个 Base 模型上统一 W8A8。checkpoint 若为 fake quant、bit 不符或 group size 不符，模型准备脚本直接失败。
+旧版工程运行路径会把 OmniQuant/SmoothQuant 权重反量化为 FP16，因此旧显存记录接近 Dense。旧 SmoothQuant（schema 1）激活也未量化，实际为 W8A16；已有精度结果会标明“旧 W8A16”。新版本 SmoothQuant（schema 2）在 GPU 上直接加载原 INT8 权重与量化 scale，使用 bitsandbytes INT8 矩阵乘法，激活按逐 token INT8 量化，关闭 FP16 权重副本和离群值混合精度分支。CPU 参考运行仍可使用 FP16 数值仿真。
+
+更新排序和理论指标只需运行 `--summary-only`，不会修改已有精度、显存和速度实测数据。要测量新的低比特 GPU 运行路径，先复用旧 SmoothQuant 权重升级 A8 配置，再重新评测两种工程方法：
+
+```bash
+bash scripts/prepare_4090_models.sh --upgrade-smoothquant
+bash scripts/run_edge_4090_full.sh --only-method smoothquant --only-method omniquant --rerun
+bash scripts/run_edge_4090_full.sh --summary-only
+```
+
+升级只修改 SmoothQuant 的激活运行配置和元数据，原量化权重文件保持不变；其他 checkpoint 不重做。模型准备脚本仍核验权重 bit、激活数值 bit 和 group size；旧 W8A16 不能当作 W8A8 验证通过。若明确需要重新量化某个方法，可使用 `--only-method smoothquant --force`。
 
 ## 10. 数据集说明
 

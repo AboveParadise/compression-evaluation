@@ -404,11 +404,7 @@ def _write_resolved_config(config: Dict, defaults: Dict, models: List[Dict], met
 def _finalize_outputs(args: argparse.Namespace, defaults: Dict) -> Dict:
     from tools.summarize_available_results import summarize
 
-    return summarize(
-        Path(defaults["output_root"]),
-        getattr(args, "only_model", ()),
-        getattr(args, "only_method", ()),
-    )
+    return summarize(Path(defaults["output_root"]))
 
 
 def run_matrix(args: argparse.Namespace) -> None:

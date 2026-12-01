@@ -11,6 +11,7 @@ from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 
 TASK_ORDER = ("mmlu", "arc_challenge", "hellaswag", "piqa", "winogrande")
+METHOD_ORDER = ("dense", "wanda", "sparsegpt", "gptq", "awq", "smoothquant", "omniquant")
 TASK_METRIC_PREFERENCES = {
     "arc_challenge": ("acc_norm,none", "acc,none"),
     "hellaswag": ("acc_norm,none", "acc,none"),
@@ -150,6 +151,8 @@ def _metric_table(deployment: Dict, resource: Dict, sections: set[str], method: 
     rows = []
     metrics = []
     if "deployment" in sections:
+        if isinstance(deployment.get("execution"), dict):
+            metrics.append(("运行方式", runtime_description({"deployment_execution": deployment["execution"], "compression_method": method}), "text", ""))
         metrics.extend(
             [
                 ("每条输出长度", deployment.get("max_new_tokens"), "number", "tokens/prompt"),
@@ -207,6 +210,37 @@ def print_job_result_tables(
     print(flush=True)
 
 
+def sort_result_rows(rows: Sequence[Dict]) -> List[Dict]:
+    return sorted(rows, key=lambda row: (
+        row.get("compression_method") != "dense", str(row.get("model_name", "")),
+        METHOD_ORDER.index(row["compression_method"]) if row.get("compression_method") in METHOD_ORDER else len(METHOD_ORDER),
+        str(row.get("compression_method", "")),
+    ))
+
+
+def runtime_description(row: Dict) -> str:
+    execution = row.get("deployment_execution") or {}
+    mode = execution.get("mode")
+    loading = row.get("compression_runtime_loading", "")
+    if mode in {"float_dequantized", "float_dequantized_qdq"} or (not mode and loading.startswith("dequantize_to_fp16")):
+        weights = execution.get("storage_weight_bits") or row.get("compression_weight_bits") or row.get("compression_quant_bits")
+        activations = execution.get("activation_numeric_bits") or (8 if loading == "dequantize_to_fp16_w8a8_qdq" else 16)
+        dtype = execution.get("kernel_dtype", "torch.float16")
+        name = {"torch.float16": "FP16", "torch.bfloat16": "BF16", "torch.float32": "FP32"}.get(dtype, dtype)
+        return f"{name}仿真 W{weights}A{activations}" if activations == 8 else f"{name}反量化 W{weights}A{activations}"
+    if mode in {"packed_quantized", "native_int4", "native_int8"}:
+        label = "/".join(execution.get("backends") or [execution.get("backend", "量化内核")])
+        devices = execution.get("resolved_device_map") or {}
+        if any(value in {"cpu", "disk"} for value in devices.values()):
+            label += "（CPU offload）"
+        return label
+    if mode == "floating":
+        return {"torch.float16": "FP16", "torch.bfloat16": "BF16", "torch.float32": "FP32"}.get(execution.get("kernel_dtype"), "浮点推理")
+    if row.get("compression_method") in {"dense", "wanda", "sparsegpt"}:
+        return {"fp16": "FP16", "float16": "FP16", "bf16": "BF16", "bfloat16": "BF16", "fp32": "FP32", "float32": "FP32"}.get(row.get("deployment_dtype"), "未记录后端")
+    return "未记录后端"
+
+
 def matrix_result_tables(rows: Sequence[Dict]) -> str:
     if not rows:
         return "暂无可汇总的评测结果。"
@@ -219,26 +253,35 @@ def matrix_result_tables(rows: Sequence[Dict]) -> str:
         return f"{rendered} {unit}" if unit else rendered
 
     accuracy_rows, deployment_rows, resource_rows = [], [], []
-    for row in rows:
+    for row in sort_result_rows(rows):
         identity = [row.get("model_name", "unknown"), row.get("compression_method", "unknown")]
+        accuracy_identity = list(identity)
+        precision = row.get("accuracy_execution") or {}
+        legacy_smooth = row.get("compression_method") == "smoothquant" and (
+            precision.get("activation_numeric_bits") == 16
+            or (not precision and row.get("compression_runtime_loading") == "dequantize_to_fp16_transformers")
+        )
+        if legacy_smooth:
+            accuracy_identity[1] += "（旧 W8A16）"
         mmlu = value(row.get("mmlu_score"))
         count = row.get("mmlu_subject_count", 0)
         expected = row.get("mmlu_expected_subject_count", 57)
         if 0 < count < expected:
             mmlu += f" ({count}/{expected})"
-        accuracy_rows.append(identity + [mmlu] + [value(row.get(f"{task}_score")) for task in TASK_ORDER[1:]] + [statuses.get(row.get("accuracy_status"), "缺失")])
+        accuracy_rows.append(accuracy_identity + [mmlu] + [value(row.get(f"{task}_score")) for task in TASK_ORDER[1:]] + [statuses.get(row.get("accuracy_status"), "缺失")])
         peak = row.get("deployment_memory_measured_peak_gb")
         if peak is None:
             peaks = [row.get(name) for name in ("peak_memory_allocated_gb", "peak_memory_reserved_gb") if isinstance(row.get(name), (int, float))]
             peak = max(peaks) if peaks else None
-        deployment_rows.append(identity + [value(row.get("deployment_max_new_tokens"), "tokens/prompt"), value(row.get("tokens_per_second"), "tokens/s"), value(peak, "GB"), statuses.get(row.get("deployment_status"), "缺失")])
+        deployment_rows.append(identity + [runtime_description(row), value(row.get("deployment_max_new_tokens"), "tokens/prompt"), value(row.get("tokens_per_second"), "tokens/s"), value(peak, "GB"), statuses.get(row.get("deployment_status"), "缺失")])
         sparsity = "50%" if row.get("compression_method") in {"wanda", "sparsegpt"} else "0"
         resource_rows.append(identity + [value(row.get("storage_gb"), "GB"), sparsity, value(row.get("flops")), value(row.get("macs")), statuses.get(row.get("resource_status"), "缺失")])
     lines = [
         "稀疏量化精度", "", _render_table(["模型", "方法", "MMLU", "ARC", "HellaSwag", "PIQA", "WinoGrande", "状态"], accuracy_rows),
-        "", "部署能力", "", _render_table(["模型", "方法", "每条输出长度", "推理速度", "峰值显存", "状态"], deployment_rows),
-        "", "推理资源", "", _render_table(["模型", "方法", "Checkpoint 存储", "稀疏率", "FLOPs", "MACs", "状态"], resource_rows),
+        "", "部署能力", "", _render_table(["模型", "方法", "运行方式", "每条输出长度", "推理速度", "峰值显存", "状态"], deployment_rows),
+        "", "推理资源", "", _render_table(["模型", "方法", "Checkpoint 存储", "稀疏率", "理论 FLOPs", "理论 MACs", "状态"], resource_rows),
         "", "缺失指标显示为 -；MMLU 子科目不全时标明已完成数量。",
+        "理论 FLOPs 按矩阵乘加次数计算；50% 剪枝按理想值折半，量化改变位宽但不改变乘加次数。",
     ]
     unreadable = [f"{row['model_name']}/{row['compression_method']}：{', '.join(row['unreadable_result_files'])}" for row in rows if row.get("unreadable_result_files")]
     if unreadable:
