@@ -118,9 +118,41 @@ export LLMCBENCH_ROOT=/mnt/nvme/llmcbench
 
 不设置时始终使用当前仓库的 `.llmcbench/`。
 
-## 4. 从零开始：完整流程
+## 4. 配置与运行流程
 
-### 4.1 安装系统依赖
+### 4.1 已有环境快速运行
+
+适用于当前仓库已有 `.llmcbench/venv`、依赖已安装的情况。在代码仓库目录更新代码并激活环境：
+
+```bash
+git pull --ff-only
+source .llmcbench/venv/bin/activate
+```
+
+如果模型和数据集尚未准备，先执行：
+
+```bash
+bash scripts/prepare_4090_datasets.sh
+bash scripts/prepare_4090_models.sh
+```
+
+模型和数据集已准备好后，按顺序运行三个工具，依次评测稀疏量化精度、部署能力和推理资源：
+
+```bash
+bash scripts/run_edge_accuracy.sh
+bash scripts/run_edge_deploy.sh
+bash scripts/run_edge_resource.sh
+```
+
+三个单项脚本默认评测 `Qwen3-8B/AWQ`，结果写入 `.llmcbench/outputs/standalone/Qwen3-8B/awq/`。如需对两个模型的全部方法连续评测三个指标，运行：
+
+```bash
+bash scripts/run_edge_4090_full.sh
+```
+
+旧版 SmoothQuant 的 A8 配置升级与重新评测命令见第 9 章。首次配置环境时，从下面第 4.2 节开始。
+
+### 4.2 安装系统依赖
 
 ```bash
 sudo apt update
@@ -137,7 +169,7 @@ nvidia-smi
 
 应看到 NVIDIA GeForce RTX 4090 和约 24GB 显存。
 
-### 4.2 拉取代码
+### 4.3 拉取代码
 
 实验室网络推荐使用 Gitee：
 
@@ -152,11 +184,11 @@ GitHub 地址：
 https://github.com/AboveParadise/compression-evaluation
 ```
 
-### 4.3 配置国内镜像
+### 4.4 配置国内镜像
 
 安装程序已内置清华 PyPI 镜像、上海交大 PyTorch cu124 镜像、超时和重试配置，不需要手动设置环境变量。
 
-### 4.4 安装并验证软件环境
+### 4.5 安装并验证软件环境
 
 正式安装：
 
@@ -206,7 +238,7 @@ bash scripts/run_edge_4090_full.sh
 
 安装器对每个 pip 阶段强制使用 `constraints-cu124.txt`，防止可选依赖把 Torch 2.6.0 升级成未经验证的新版本。
 
-### 4.5 准备数据集
+### 4.6 准备数据集
 
 ```bash
 bash scripts/prepare_4090_datasets.sh
@@ -242,7 +274,7 @@ bash scripts/prepare_4090_datasets.sh --family piqa
 
 支持的 `--family`：`mmlu`、`arc`、`hellaswag`、`piqa`、`winogrande`。
 
-### 4.6 准备 Base 模型和压缩模型
+### 4.7 准备 Base 模型和压缩模型
 
 ```bash
 bash scripts/prepare_4090_models.sh
@@ -278,7 +310,7 @@ bash scripts/prepare_4090_models.sh --force
 
 ## 5. 运行命令
 
-先完成第 4.4 节的环境验证，确认输出“环境验证通过”。
+先完成第 4.5 节的环境验证，确认输出“环境验证通过”。
 
 ```bash
 bash scripts/run_edge_4090_full.sh
