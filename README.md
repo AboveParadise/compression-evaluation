@@ -150,7 +150,7 @@ bash scripts/run_edge_resource.sh
 bash scripts/run_edge_4090_full.sh
 ```
 
-旧版 SmoothQuant 的 A8 配置升级与重新评测命令见第 9 章。首次配置环境时，从下面第 4.2 节开始。
+首次配置环境时，从下面第 4.2 节开始。
 
 ### 4.2 安装系统依赖
 
@@ -328,7 +328,7 @@ Dense、剪枝模型和工程适配模型保留 20GiB 启动门槛。已验证�
 bash scripts/run_edge_4090_full.sh --rerun
 ```
 
-`--rerun` 会覆盖原有 accuracy/deployment/resource JSON 与 `job.log`，但不会改动任何压缩 checkpoint；不要用 `--force` 代替它，`--force` 包含重新生成压缩模型的语义。
+`--rerun` 不会预先清空结果目录，而是逐项覆盖评测 JSON；每个模型的 `job.log` 在开始时重写，checkpoint 继续复用。中断时，尚未覆盖的文件会保留旧结果。`--force` 会重新生成压缩模型，不能代替 `--rerun`。
 
 运行结束后直接汇总所有已保存结果，输出精度、部署能力和推理资源三张表，以及 CSV、JSON 和 Markdown 报告。缺失指标显示为 `-`，未完成或失败项标明状态；不要求所有模型和任务跑齐，也不执行一致性验证、完成性审计或 checkpoint 检查。即使部分评测失败，已有结果仍会汇总。
 
