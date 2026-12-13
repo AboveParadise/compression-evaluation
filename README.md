@@ -342,7 +342,7 @@ bash scripts/run_edge_4090_full.sh --summary-only
 
 汇总表、CSV 和 JSON 都先列出 Dense 基线，再列其他方法。汇总时会用已保存的架构信息或本地 `config.json` 重算理论 FLOPs/MACs；文件缺失时使用已保存的 Dense 理论值，仍输出已有结果。旧计算值保留在 `recorded_flops*`/`recorded_macs` 字段中，显存与速度的实测值不会改写。
 
-部署表的“运行方式”区分 FP16 反量化/仿真、GPTQ/AWQ 内核和 PyTorch 反量化回退。量化模型的速度取决于当前内核、反量化开销和 CPU offload 等实现因素。新部署结果会保存实际量化模块类型、后端和注册张量的存储 dtype，便于定位速度差异。
+部署汇总表展示输出长度、推理速度、峰值显存和状态。部署结果 JSON 记录实际量化模块类型、后端和注册张量的存储 dtype，便于定位内核、反量化或 CPU offload 导致的速度差异。
 
 
 ## 6. 单独运行某个评测工具

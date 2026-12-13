@@ -273,12 +273,12 @@ def matrix_result_tables(rows: Sequence[Dict]) -> str:
         if peak is None:
             peaks = [row.get(name) for name in ("peak_memory_allocated_gb", "peak_memory_reserved_gb") if isinstance(row.get(name), (int, float))]
             peak = max(peaks) if peaks else None
-        deployment_rows.append(identity + [runtime_description(row), value(row.get("deployment_max_new_tokens"), "tokens/prompt"), value(row.get("tokens_per_second"), "tokens/s"), value(peak, "GB"), statuses.get(row.get("deployment_status"), "缺失")])
+        deployment_rows.append(identity + [value(row.get("deployment_max_new_tokens"), "tokens/prompt"), value(row.get("tokens_per_second"), "tokens/s"), value(peak, "GB"), statuses.get(row.get("deployment_status"), "缺失")])
         sparsity = "50%" if row.get("compression_method") in {"wanda", "sparsegpt"} else "0"
         resource_rows.append(identity + [value(row.get("storage_gb"), "GB"), sparsity, value(row.get("flops")), value(row.get("macs")), statuses.get(row.get("resource_status"), "缺失")])
     lines = [
         "稀疏量化精度", "", _render_table(["模型", "方法", "MMLU", "ARC", "HellaSwag", "PIQA", "WinoGrande", "状态"], accuracy_rows),
-        "", "部署能力", "", _render_table(["模型", "方法", "运行方式", "每条输出长度", "推理速度", "峰值显存", "状态"], deployment_rows),
+        "", "部署能力", "", _render_table(["模型", "方法", "每条输出长度", "推理速度", "峰值显存", "状态"], deployment_rows),
         "", "推理资源", "", _render_table(["模型", "方法", "Checkpoint 存储", "稀疏率", "理论 FLOPs", "理论 MACs", "状态"], resource_rows),
         "", "缺失指标显示为 -；MMLU 子科目不全时标明已完成数量。",
         "理论 FLOPs 按矩阵乘加次数计算；50% 剪枝按理想值折半，量化改变位宽但不改变乘加次数。",
